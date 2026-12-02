@@ -1,24 +1,23 @@
 # Getting Started with Aion SDK
 
-This guide walks you through building your first 3D application with the Aion C++20 engine framework using the Aion SDK 1.2.0 for native desktop (Windows/Linux) and WebAssembly (WebGL 2).
+This guide walks you through building your first 3D application with the **Aion SDK 2.0.0** C++20 framework across native desktop (**Windows** / **Linux** using OpenGL 4.3/3.3 Core or optional Vulkan 1.1/1.3) and **WebAssembly (WebGL 2.0)**.
 
 ---
 
 ## 1. Core Architecture Overview
 
-Aion is organized into modular subsystems:
+Aion 2.0.0 is organized into clean, backend-neutral subsystems:
 
-- **Application (`Aion::Application`):** Manages the application lifecycle, window/canvas creation, graphics context initialization, event polling, and frame timing. On the Web, it seamlessly integrates with the browser animation loop (`emscripten_set_main_loop_arg`).
-- **Scene (`Aion::Scene`):** Owns the scene graph, object hierarchies, and active camera references.
-- **Entities & Transforms (`Aion::Object3D`, `Aion::Transform`):** Hierarchical objects supporting position, rotation (quaternions), and scale, with automatic parent-child matrix propagation.
-- **Components (`Aion::Component`):** Extend entity behavior, such as `CameraComponent`, `CameraControllerComponent`, `MeshRenderer`, `AudioSource`, and `RotatorComponent`.
-- **Renderer (`Aion::Renderer`):** Manages OpenGL 3.3 Core Profile forward rendering on desktop and WebGL 2 on WebAssembly, with depth testing, shader uniforms, frustum culling, and Image-Based Lighting (IBL).
+- **Application (`Aion::Application`):** Manages window/canvas creation, RHI graphics backend initialization (`GraphicsAPI::OpenGL`, `GraphicsAPI::Vulkan`, or `GraphicsAPI::WebGL2`), per-frame streaming updates (`AssetManager::Update()`), `Renderer::BeginFrame()` / `EndFrame()`, and browser main-loop integration (`emscripten_set_main_loop_arg`).
+- **Scene & Entities (`Aion::Scene`, `Aion::Object3D`, `Aion::Transform`):** Hierarchical scene graph with quaternion rotations, cached world bounds, and components (`CameraComponent`, `CameraControllerComponent`, `MeshRenderer`, `InstancedMeshComponent`, `ModelComponent`, `AnimationComponent`, `AudioSource`, `AudioListener`).
+- **Multi-Backend Renderer (`Aion::Renderer`):** Unified RHI-backed renderer featuring Cascaded Shadow Maps (default), Point-Light Cubemap Shadows, 3D Clustered Forward Lighting (default), Two-Phase GPU HZB Occlusion & Spatial Cluster Culling, GPU Instancing, Image-Based Lighting (IBL), and opt-in HDR Post-Processing (`ACES`/`Reinhard`, Bloom, SSAO).
+- **Asset Pipeline & Resource Streaming (`Aion::AssetManager`, `Aion::ResourceStreaming`):** Loads glTF 2.0 / GLB models, KTX2 / Basis Universal (`ETC1S` / `UASTC`) compressed textures, and cooked `.aionpkg` v1/v2 packages with progressive background mip and mesh LOD streaming.
 
 ---
 
-## 2. Application Lifecycle
+## 2. Application Lifecycle & Backend Selection
 
-To create an application, subclass `Aion::Application` and override the lifecycle hooks:
+Subclass `Aion::Application`, configure `Aion::ApplicationSpecification`, and override the lifecycle hooks:
 
 ```cpp
 #include "Aion/Core/Application.h"
@@ -30,13 +29,14 @@ To create an application, subclass `Aion::Application` and override the lifecycl
 class MyGameApp : public Aion::Application
 {
 public:
-    MyGameApp()
+    explicit MyGameApp(Aion::GraphicsAPI backend = Aion::GraphicsAPI::OpenGL)
         : Aion::Application(Aion::ApplicationSpecification{
-            .Name = "My First Aion Game",
+            .Name = "My First Aion 2.0 Game",
             .Width = 1280,
             .Height = 720,
             .VSync = true,
-            .EnableConsoleLogging = true
+            .EnableConsoleLogging = true,
+            .Backend = backend // OpenGL (default), Vulkan (when AION_ENABLE_VULKAN=ON), or WebGL2 on Web
         })
     {
     }
@@ -45,20 +45,19 @@ public:
     {
         std::cout << "[MyGameApp] Initializing scene..." << std::endl;
 
-        // Populate your scene
-        auto myObject = std::make_shared<Aion::Object3D>("Player");
-        myObject->Transform.Position = Aion::Vector3(0.0f, 0.0f, -5.0f);
-        GetScene()->Add(myObject);
+        auto player = std::make_shared<Aion::Object3D>("Player");
+        player->Transform.Position = Aion::Vector3(0.0f, 0.0f, -5.0f);
+        GetScene()->Add(player);
     }
 
     void OnUpdate() override
     {
-        // Per-frame game logic
+        // Per-frame gameplay logic
     }
 
     void OnRender() override
     {
-        // Custom render passes (the engine automatically renders the active scene)
+        // Optional custom passes (the active scene renders automatically)
     }
 
     void OnDestroy() override
@@ -69,7 +68,7 @@ public:
 
 int main(int argc, char** argv)
 {
-    MyGameApp app;
+    MyGameApp app(Aion::GraphicsAPI::OpenGL);
     app.Run();
     return 0;
 }
@@ -77,64 +76,94 @@ int main(int argc, char** argv)
 
 ---
 
-## 3. Creating a Camera
-
-Every scene requires a camera to view objects:
+## 3. Creating a Camera, PBR Meshes, Lights & Post-Processing
 
 ```cpp
-#include "Aion/Scene/Object3D.h"
+#include "Aion/Assets/MeshFactory.h"
+#include "Aion/Math/Math.h"
+#include "Aion/Math/Quaternion.h"
+#include "Aion/Renderer/Light.h"
+#include "Aion/Renderer/Material.h"
+#include "Aion/Renderer/PostProcessConfig.h"
+#include "Aion/Renderer/Renderer.h"
 #include "Aion/Scene/CameraComponent.h"
-#include "Aion/Scene/PerspectiveCamera.h"
 #include "Aion/Scene/CameraControllerComponent.h"
+#include "Aion/Scene/MeshRenderer.h"
+#include "Aion/Scene/PerspectiveCamera.h"
 
-void MyGameApp::OnCreate()
+void SetupScene(Aion::Scene* scene, Aion::Renderer* renderer)
 {
-    // 1. Create camera object
+    // 1. Camera
     auto cameraObj = std::make_shared<Aion::Object3D>("MainCamera");
-
-    // 2. Attach a perspective camera component (FOV, Aspect Ratio, Near, Far)
-    float aspect = 1280.0f / 720.0f;
     cameraObj->AddComponent<Aion::CameraComponent>(
-        std::make_unique<Aion::PerspectiveCamera>(45.0f, aspect, 0.1f, 100.0f)
-    );
-
-    // 3. (Optional) Attach camera controller for WASD and mouse rotation
+        std::make_unique<Aion::PerspectiveCamera>(45.0f, 1280.0f / 720.0f, 0.1f, 150.0f));
     cameraObj->AddComponent<Aion::CameraControllerComponent>();
-
-    // 4. Set position
     cameraObj->Transform.Position = Aion::Vector3(0.0f, 2.0f, 5.0f);
+    cameraObj->Transform.Rotation = Aion::Quaternion::FromEuler(Aion::Math::Radians(-20.0f), 0.0f, 0.0f);
+    scene->Add(cameraObj);
 
-    // 5. Add to scene (first camera added becomes the active camera)
-    GetScene()->Add(cameraObj);
+    // 2. Primitive Mesh + PBR Material
+    auto cubeObj = std::make_shared<Aion::Object3D>("HeroCube");
+    auto mesh = std::shared_ptr<Aion::Mesh>(Aion::MeshFactory::CreateCube());
+    auto material = std::make_shared<Aion::Material>();
+    material->BaseColor = Aion::Vector4(0.2f, 0.6f, 1.0f, 1.0f);
+    material->MetallicFactor = 0.2f;
+    material->RoughnessFactor = 0.5f;
+
+    auto* meshRenderer = cubeObj->AddComponent<Aion::MeshRenderer>(mesh, material);
+    meshRenderer->SetCastShadows(true);
+    meshRenderer->SetReceiveShadows(true);
+    scene->Add(cubeObj);
+
+    // 3. Point Light (Clustered Forward Lighting is enabled by default)
+    Aion::PointLight keyLight{};
+    keyLight.Position = Aion::Vector3(2.5f, 3.0f, 2.0f);
+    keyLight.Color = Aion::Vector3(1.0f, 0.9f, 0.75f);
+    keyLight.Intensity = 4.0f;
+    keyLight.Range = 15.0f;
+    keyLight.CastShadows = true; // Uses up to 4 omnidirectional cubemap shadow slots
+    renderer->AddPointLight(keyLight);
+
+    // 4. Optional: Enable HDR + ACES Tone Mapping + Bloom + SSAO (disabled by default)
+    renderer->ApplyPostProcessPreset(Aion::PostProcessQuality::Medium);
 }
 ```
 
 ---
 
-## 4. Adding Primitive Meshes and Materials
+## 4. Cooking & Streaming `.aionpkg` v2 Assets
 
-Aion provides `MeshFactory` for creating primitive geometry:
+For production scenes, preprocess `.glb` / `.gltf` assets offline with `aion-cooker` (`bin/aion-cooker`):
+
+```bash
+# Generate a random-access v2 .aionpkg with mip slices and mesh LOD chunks
+/path/to/AionSDK/Linux/bin/aion-cooker cook assets/models/environment.glb -o assets/models/environment.aionpkg --force
+
+# Verify header, section, and per-slice CRC32 checksums
+/path/to/AionSDK/Linux/bin/aion-cooker validate assets/models/environment.aionpkg
+```
+
+Then stream assets progressively at runtime within explicit VRAM budgets:
 
 ```cpp
-#include "Aion/Assets/MeshFactory.h"
-#include "Aion/Scene/MeshRenderer.h"
-#include "Aion/Renderer/Material.h"
+#include "Aion/Assets/AssetManager.h"
 
-void AddCube(Aion::Scene* scene)
-{
-    auto cubeObj = std::make_shared<Aion::Object3D>("Cube");
+Aion::StreamingConfig streamCfg{};
+streamCfg.GlobalMemoryBudgetBytes = 512ULL * 1024ULL * 1024ULL;
+streamCfg.MaxUploadsPerFrame = 4;
+Aion::AssetManager::SetStreamingConfig(streamCfg);
 
-    auto mesh = std::shared_ptr<Aion::Mesh>(Aion::MeshFactory::CreateCube());
-    auto material = std::make_shared<Aion::Material>();
-    material->BaseColor = Aion::Vector4(0.8f, 0.2f, 0.2f, 1.0f); // Red
-    material->MetallicFactor = 0.5f;
-    material->RoughnessFactor = 0.5f;
+// Immediately returns a renderable coarse-resident Object3D and streams finer mips/LODs in background
+auto envRoot = Aion::AssetManager::LoadModelObjectStreamed(
+    "assets://models/environment.aionpkg",
+    Aion::StreamingPriority::High);
+GetScene()->Add(envRoot);
 
-    cubeObj->AddComponent<Aion::MeshRenderer>(mesh, material);
-    cubeObj->Transform.Position = Aion::Vector3(0.0f, 0.0f, 0.0f);
-
-    scene->Add(cubeObj);
-}
+// Stream KTX2 (ETC1S/UASTC) or standard textures
+auto albedo = Aion::AssetManager::LoadTextureStreamed(
+    "assets://textures/brick_albedo.ktx2",
+    /*sRGB=*/true,
+    Aion::StreamingPriority::Normal);
 ```
 
 ---
@@ -144,17 +173,14 @@ void AddCube(Aion::Scene* scene)
 ### Native Desktop (Windows / Linux)
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/AionSDK -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake --build build --config Release
 ./build/MyGameApp
 ```
 
-### WebAssembly (WebGL 2)
+### WebAssembly (WebGL 2.0)
 ```bash
 emcmake cmake -S . -B build_web -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_PREFIX_PATH=/path/to/AionSDK
 cmake --build build_web
-```
-To run the Web build, serve the output directory using a local HTTP server:
-```bash
 python3 -m http.server 8080 -d build_web
 # Open http://localhost:8080/MyGameApp.html in your browser
 ```
@@ -163,6 +189,7 @@ python3 -m http.server 8080 -d build_web
 
 ## 6. Next Steps
 
-- Follow the [Installation Guide](installation.md) to extract and verify the SDK package.
-- Follow the [CMake Integration Guide](cmake-integration.md) for detailed CMake configuration and Web options.
-- Review [Troubleshooting](troubleshooting.md) if you encounter build or runtime issues.
+- Explore the **[Public C++20 API Reference](API_REFERENCE.md)** for complete class/function signatures, ownership/concurrency rules, and subsystem examples.
+- Review [Release Notes 2.0.0](../RELEASE_NOTES_2.0.0.md) for full details on multi-backend rendering and GPU optimizations.
+- Read the [2.0.0 Migration Guide](MIGRATION_2.0.0.md) if upgrading from `1.2.0`.
+- Follow the [Installation Guide](installation.md), [CMake Integration Guide](cmake-integration.md), and [Troubleshooting Guide](troubleshooting.md).

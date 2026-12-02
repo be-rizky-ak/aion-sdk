@@ -1,74 +1,75 @@
 # Aion SDK
 
-[![Version: 1.2.0](https://img.shields.io/badge/Version-1.2.0-blue.svg)](CHANGELOG.md)
+[![Version: 2.0.0](https://img.shields.io/badge/Version-2.0.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Standard: C++20](https://img.shields.io/badge/Standard-C%2B%2B20-blue.svg)](https://en.wikipedia.org/wiki/C%2B%2B20)
-[![Graphics: OpenGL 3.3 Core](https://img.shields.io/badge/Graphics-OpenGL%203.3%20Core-green.svg)](https://www.khronos.org/opengl/)
+[![Graphics: OpenGL 4.3 / 3.3 Core](https://img.shields.io/badge/Graphics-OpenGL%204.3%20%2F%203.3%20Core-green.svg)](https://www.khronos.org/opengl/)
+[![Graphics: Vulkan 1.1 / 1.3](https://img.shields.io/badge/Graphics-Vulkan%201.1%20%2F%201.3-red.svg)](https://www.vulkan.org/)
 [![Graphics: WebGL 2](https://img.shields.io/badge/Graphics-WebGL%202-orange.svg)](https://www.khronos.org/webgl/)
 [![Platforms: Windows | Linux | Web](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Web-lightgrey.svg)](#supported-platforms--compilers)
 
-**Aion** is a modular, general-purpose 3D engine and framework written in standard C++20 supporting OpenGL 3.3 Core Profile for desktop rendering and WebGL 2 (OpenGL ES 3.0) for WebAssembly. It provides an efficient foundation for 3D simulations, real-time graphics applications, and game development with a clean application lifecycle, hierarchical scene graph, component architecture, glTF/GLB asset importing, multi-threaded task system, reusable audio subsystem, standalone web export automation, and modern CMake integration.
+**Aion** is a modular, multi-backend 3D engine and framework written in standard C++20 supporting **OpenGL 4.3 / 3.3 Core Profile** and optional **Vulkan 1.1 / 1.3** for desktop rendering, alongside **WebGL 2.0 (OpenGL ES 3.0)** for WebAssembly. Aion SDK **2.0.0** provides a clean application lifecycle, an internal Render Hardware Interface (RHI) with zero graphics-API header leakage in public SDK headers, GPU instancing, Two-Phase GPU Hierarchical Z-Buffer (HZB) occlusion culling, Cascaded & Point-Light Shadow Maps, 3D Clustered Forward Lighting, an opt-in HDR Post-Processing Pipeline, KTX2/Basis Universal compressed textures, offline `.aionpkg` v2 asset cooking (`aion-cooker`), progressive resource streaming, spatial 3D audio, and modern CMake integration.
 
-This repository distributes the public Aion Software Development Kit (SDK), including public C++ headers, prebuilt static libraries, CMake package configurations, runtime shaders, comprehensive documentation, and external consumer examples.
+This repository distributes the public Aion Software Development Kit (SDK), including public C++20 headers, prebuilt static libraries, CMake package configurations, 20 runtime shaders, offline tooling, comprehensive documentation, and external consumer examples.
 
 ---
 
 ## Supported Features
 
-The Aion SDK provides only verified, fully implemented functionality:
+The Aion SDK 2.0.0 provides verified, fully implemented functionality:
 
-- **Application Lifecycle:** Clean lifecycle architecture (`Aion::Application`) supporting `OnCreate()`, `OnUpdate()`, `OnRender()`, `OnEvent()`, and `OnDestroy()`, with configurable window dimensions, titles, VSync, and console logging control.
-- **Hierarchical Scene Graph:** Parent-child transform hierarchies (`Aion::Object3D`, `Aion::Transform`) with automatic local and world matrix propagation, quaternion rotations, and bounding volume computation.
-- **Component Model:** Extensible component architecture including `CameraComponent`, `CameraControllerComponent`, `MeshRenderer`, `ModelComponent`, `AnimationComponent`, `AudioSource`, `AudioListener`, and `RotatorComponent`.
-- **Audio Subsystem:** High-performance, low-latency audio engine (`Aion::AudioSystem`, `AudioClip`, `AudioSource`, `AudioListener`, `AudioCategory`) supporting WAV, MP3, and OGG Vorbis playback, 3D spatial positioning, independent volume categories (`Master`, `Music`, `SFX`), and one-shot playback.
-- **Task System:** Built-in multi-threaded worker pool (`Aion::TaskSystem`) with task synchronization and `std::future` tracking (native desktop platforms).
-- **Renderer Subsystem:** Forward rendering using OpenGL 3.3 Core Profile (desktop) and WebGL 2 / OpenGL ES 3.0 (Web) with depth testing, viewport adaptation, render state guards, frustum culling, and equirectangular skybox rendering.
-- **Camera System:** Perspective and orthographic cameras (`PerspectiveCamera`, `OrthographicCamera`) with configurable field of view, near/far planes, and interactive first-person fly camera controls.
-- **Procedural Geometry:** Built-in primitive mesh generation via `MeshFactory` (Cube, Plane, Sphere, Capsule).
-- **Materials & Shaders:** PBR-inspired material parameters (base color, metallic, roughness, emissive) and shader management with built-in standard shaders, runtime WebGL 2 shader adaptation (`AdaptShaderSourceForWebGL2`), and embedded C++ shader fallbacks.
-- **Image-Based Lighting (IBL):** Procedural sky environment generation and diffuse/specular ambient irradiance convolution.
-- **Asset Pipeline:** glTF 2.0 and binary GLB model loading via TinyGLTF, skeletal animation playback and clip blending, 2D texture loading via stb_image, SVG vector rasterization, and Virtual File System (VFS) catalog support with Emscripten asset preloading (`--preload-file`).
-- **WebAssembly & WebGL 2 Support:** Non-blocking browser main loop via `emscripten_set_main_loop_arg`, GLSL 330 core to GLSL ES 3.00 shader translation, depth texture clamp adaptation to `GL_CLAMP_TO_EDGE`, shadow map filtering, and main-thread synchronous asset parsing fallback avoiding `SharedArrayBuffer` / COOP / COEP requirements.
-- **Web Export Automation:** Standalone export scripts (`build_web.sh` for Linux/macOS and `build_web.ps1` for Windows) generating complete, ready-to-deploy static web packages (`index.html`, `sandbox.js`, `sandbox.wasm`, `sandbox.data`, and `export_manifest.json`).
-- **Optional Platform-Toolchain Architecture:** Native desktop development requires zero Web tools (neither Emscripten nor Ninja is required). Web tools are only required when explicitly compiling for WebAssembly.
-- **Unified SDK Distribution Architecture:** Consolidated SDK distribution layout (`dist/sdk/AionSDK/`) housing platform distributions (`Windows/`, `Linux/`, `Web/`, `Common/`) and bundling a prebuilt, hostable WebGL 2 demonstration (`Examples/Sandbox/Web/`).
-- **Windowing & Input:** Cross-platform window creation, keyboard state, mouse positioning, mouse buttons, and scroll delta tracking via GLFW and HTML5 canvas event hooks.
-- **Modern CMake Export:** Target-aware CMake discovery via `AionEngineConfig.cmake`, automatic platform routing, and helper macros (`aion_configure_web_executable`).
+- **Unified RHI & Multi-Backend Rendering:** Clean internal RHI isolating public `include/Aion/` headers from `<glad/glad.h>`, `<GLES3/gl3.h>`, and `<vulkan/vulkan.h>` (exposing only `RHIDefinitions.h` and `RHISynchronization.h`). Supports Desktop OpenGL 4.3 Core with automatic 3.3 Core fallback (`AION_FORCE_GL33=1`), optional Vulkan 1.1/1.3 (`AION_ENABLE_VULKAN=ON`, VMA, SPIR-V) with verified OpenGL/Vulkan visual parity (`0.466/255` MAE, `36.78 dB` PSNR), and WebGL 2.0 on Emscripten.
+- **Backend-Specific GPU Optimizations (`BackendOptimizationConfig`):** Capability-driven Vulkan bindless descriptor indexing, optional `GL_ARB_bindless_texture`, `DontCare` attachment load/store ops and folded render-pass layout transitions, optional `VK_KHR_dynamic_rendering`, `VkPipelineCache`, GL/Vulkan command-state caching, OpenGL pass-invariant uniform hoisting, opaque state sorting, and `MultiDraw*IndirectCount`.
+- **GPU-Driven Visibility & Instancing:** High-throughput `InstancedMesh` and `HierarchicalInstanceBatcher`, plus `SceneVisibilitySystem`, `HZBPyramid`, `GPUCullingPipeline`, and `IndirectDrawBuffer` for Two-Phase GPU HZB occlusion and spatial cluster culling with automatic CPU fallback on OpenGL 3.3 Core and WebGL 2.0.
+- **Advanced Lighting, Shadows & Post-Processing:**
+  - **Cascaded & Point-Light Shadows:** Default 4-cascade `DirectionalShadowMode::Cascaded` with practical splits and texel snapping, plus up to 4 omnidirectional `PointLight` depth cubemaps.
+  - **3D Clustered Forward Lighting (`ClusteredLightCuller`):** Enabled by default, scaling up to 4,096 active local point/spot lights via GPU compute + SSBOs (Vulkan / GL 4.3+) or CPU + `RGBA32F` texture fallback (GL 3.3 / WebGL 2.0).
+  - **HDR Post-Processing (`PostProcessPipeline`):** Opt-in (`PostProcessingConfig::Enabled = false` by default) `RGBA16F` HDR target (`RGBA8` fallback), ACES / Reinhard / None tone mapping, multi-resolution Bloom, and bilateral ambient-only SSAO.
+  - **PBR & Image-Based Lighting (IBL):** 5-slot PBR materials (Albedo, Normal, Metallic-Roughness, Emissive, Ambient Occlusion), procedural HDR sky, irradiance convolution, GGX prefiltered environment maps, and split-sum BRDF LUT.
+- **Cooked Asset Pipeline & Progressive Resource Streaming:**
+  - **KTX2 / Basis Universal (`KTX2Loader`):** `ETC1S` and `UASTC` transcoding + Zstandard decompression into native GPU `BC1`–`BC7`, `ETC2`/`EAC`, or `ASTC` formats with software `RGBA8` fallback (`TextureCapabilities`).
+  - **Offline Asset Cooker (`aion-cooker`) & `.aionpkg` v1/v2:** Headless CLI (`bin/aion-cooker`) producing deterministic `.aionpkg` v2 packages with `StreamingIndex`, `StreamingPayloads`, and per-slice CRC32 integrity checks while preserving v1 compatibility.
+  - **Resource Streaming (`ResourceStreaming`):** `AssetManager::LoadModelObjectStreamed` and `LoadTextureStreamed` provide immediate coarse residency with background mip/LOD refinement, priority-aware VRAM budget eviction (`Pinned` assets never evicted), and Vulkan dedicated transfer queue + VMA `VK_EXT_memory_budget` integration.
+- **Application, Scene Graph, Audio & Concurrency:**
+  - Lifecycle hooks (`OnCreate`, `OnUpdate`, `OnRender`, `OnEvent`, `OnDestroy`), hierarchical `Object3D` transforms, cameras (`PerspectiveCamera`, `OrthographicCamera`), `MeshFactory` primitives, glTF 2.0 / GLB skinning (up to 128 joints) and clip blending, SVG rasterization, 3D spatial `AudioSystem` (WAV/MP3/OGG via miniaudio), and prioritized `TaskSystem` worker queues.
+- **Optional Platform-Toolchain & Unified SDK Architecture:**
+  - Consolidated `AionSDK/` layout (`Windows/`, `Linux/`, `Web/`, `Common/`) with target-aware `AionEngineConfig.cmake` routing and `aion_configure_web_executable`.
+  - **Zero Web Toolchain Lock-In:** Native Windows and Linux builds never require Emscripten or Ninja.
 
 ---
 
 ## Supported Platforms & Compilers
 
-- **Windows (x86_64):** Supported with Microsoft Visual C++ (MSVC) from Visual Studio 2019 or Visual Studio 2022 using `/std:c++20`.
-- **Linux (x86_64):** Supported with GCC 10+ or Clang 10+ using `-std=c++20`.
-- **WebAssembly (wasm32):** Supported with Emscripten SDK (`emsdk` versions 3.1.50 through 3.1.64+) using `-std=c++20` and Ninja.
+- **Windows (`x86_64`):** Microsoft Visual C++ (MSVC) from Visual Studio 2019 or Visual Studio 2022 (`/std:c++20`), OpenGL 4.3 / 3.3 Core, and optional Vulkan 1.1 / 1.3.
+- **Linux (`x86_64`):** GCC 10+ or Clang 10+ (`-std=c++20`), OpenGL 4.3 / 3.3 Core, and optional Vulkan 1.1 / 1.3.
+- **WebAssembly (`wasm32`):** Emscripten SDK (`emsdk` `3.1.50` through `3.1.64+`) using `-std=c++20` and Ninja (`-G Ninja`), rendering via WebGL 2.0 (OpenGL ES 3.0).
 
 ---
 
 ## Graphics API & Technical Limitations
 
-- **Graphics APIs:** OpenGL 3.3 Core Profile (Desktop) and WebGL 2 / OpenGL ES 3.0 (WebAssembly).
-- **Rendering Architecture:** Single-pass forward rendering.
-- **Web Single-Threaded Execution:** WebAssembly builds run on the browser's main thread to avoid cross-origin isolation (`SharedArrayBuffer` / COOP / COEP) server requirements.
-- **Skeletal Skinning Limit:** Skeletal animation shaders support up to 128 joints per model across desktop and Web targets. Models exceeding 128 joints log a diagnostic warning and fallback to unskinned rendering.
-- **Browser Compatibility:** Web applications require a modern browser supporting WebGL 2 (Google Chrome, Microsoft Edge, Mozilla Firefox, Apple Safari 15+).
+- **Desktop Backends:** OpenGL attempts **4.3 Core Profile** first and falls back automatically to **3.3 Core Profile** (`AION_FORCE_GL33=1` forces 3.3 Core). **Vulkan 1.1 / 1.3** is available on Windows and Linux when built with `-DAION_ENABLE_VULKAN=ON` (`ApplicationSpecification::Backend = Aion::GraphicsAPI::Vulkan`).
+- **WebGL 2.0 Platform Constraints:** WebAssembly / WebGL 2.0 builds execute single-threaded on the browser main thread (requiring **no** `SharedArrayBuffer` or `COOP`/`COEP` headers) and do **not** support Vulkan, compute shaders, SSBOs, indirect draws, bindless textures, or `glPolygonMode` wireframe rendering. Engine subsystems automatically use CPU / texture fallbacks on WebGL 2.0.
+- **Skeletal Skinning Limit:** Skeletal animation shaders support up to **128 joints** per mesh skin across OpenGL, Vulkan, and WebGL 2.0; models exceeding 128 joints log a warning and fall back to unskinned rendering.
+- **Vulkan Sandbox `DebugOverlay`:** Under `--vulkan`, the Sandbox `DebugOverlay` bypasses `imgui_impl_opengl3` 2D widgets while keeping `DebugRenderer` 3D world-space lines active.
+- **Browser Compatibility:** Web applications require a modern WebGL 2 browser (Chrome, Edge, Firefox, Safari 15+).
 
 ---
 
 ## SDK Installation Overview
 
-1. Download the unified release archive for your platform from GitHub Releases (e.g. `AionSDK-1.2.0-linux-x86_64-Release.tar.gz` or `AionSDK-1.2.0-windows-x86_64.zip`), which contains native desktop and Web platform distributions in a single unified package.
-2. Verify the archive against official checksums in [`checksums/SHA256SUMS.txt`](checksums/SHA256SUMS.txt):
+1. Download the unified **2.0.0** release archive for your platform from GitHub Releases (e.g., `AionSDK-2.0.0-linux-x86_64-Release.tar.gz` or `AionSDK-2.0.0-windows-x86_64.zip`).
+2. Verify the archive against official SHA-256 checksums in [`checksums/SHA256SUMS.txt`](checksums/SHA256SUMS.txt):
    - Linux:
      ```bash
      sha256sum -c checksums/SHA256SUMS.txt
      ```
    - Windows (PowerShell):
      ```powershell
-     Get-FileHash -Algorithm SHA256 .\AionSDK-1.2.0-windows-x86_64.zip
+     Get-FileHash -Algorithm SHA256 .\AionSDK-2.0.0-windows-x86_64.zip
      ```
 3. Extract the archive into your preferred installation directory (e.g., `C:\AionSDK` or `/opt/AionSDK`).
-4. In your project's `CMakeLists.txt`, find and link Aion:
+4. In your project's `CMakeLists.txt`, find and link `Aion::AionEngine`:
    ```cmake
    cmake_minimum_required(VERSION 3.16)
    project(MyGame CXX)
@@ -76,7 +77,7 @@ The Aion SDK provides only verified, fully implemented functionality:
    set(CMAKE_CXX_STANDARD 20)
    set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-   find_package(AionEngine CONFIG REQUIRED)
+   find_package(AionEngine 2.0.0 CONFIG REQUIRED)
 
    add_executable(MyGame main.cpp)
    target_link_libraries(MyGame PRIVATE Aion::AionEngine)
@@ -86,10 +87,18 @@ The Aion SDK provides only verified, fully implemented functionality:
            ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets"
            INITIAL_MEMORY 128MB
        )
+   elseif(DEFINED AION_COMMON_DIR AND EXISTS "${AION_COMMON_DIR}/shaders")
+       add_custom_command(
+           TARGET MyGame POST_BUILD
+           COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MyGame>/assets/shaders"
+           COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+               "${AION_COMMON_DIR}/shaders"
+               "$<TARGET_FILE_DIR:MyGame>/assets/shaders"
+       )
    endif()
    ```
-5. Configure and build your project by pointing `CMAKE_PREFIX_PATH` to the unified SDK directory:
-   - **Native Desktop:**
+5. Configure and build your project by pointing `CMAKE_PREFIX_PATH` to the unified `AionSDK` root:
+   - **Native Desktop (Windows / Linux — no Emscripten or Ninja required):**
      ```bash
      cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/AionSDK
      cmake --build build --config Release
@@ -104,23 +113,24 @@ The Aion SDK provides only verified, fully implemented functionality:
 
 ## Documentation
 
-Detailed guides are available in the [`docs/`](docs/) directory:
+Detailed guides and release history are available in this repository:
 
-- [Release Notes 1.2.0](RELEASE_NOTES_1.2.0.md) — Comprehensive 1.2.0 release summary, WebGL 2 capabilities, and migration guide.
-- [Release Notes 1.1.0](RELEASE_NOTES_1.1.0.md) — 1.1.0 release notes covering audio and task subsystems.
-- [Getting Started Guide](docs/getting-started.md) — Write and run your first Aion application.
-- [Installation Guide](docs/installation.md) — Extract, verify, and understand the unified SDK package layout.
-- [CMake Integration Guide](docs/cmake-integration.md) — CMake project configuration, exported targets, Emscripten options, and asset copying.
-- [Troubleshooting Guide](docs/troubleshooting.md) — Diagnose and resolve common native and Web build/runtime errors.
-- [Basic Application Example](examples/basic-application/) — Minimal, standalone reference project consuming the SDK.
+- **[API Reference (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)** — Comprehensive C++20 public API reference covering all subsystems, headers, signatures, ownership/concurrency rules, backend compatibility, and compilable examples.
+- **[Release Notes 2.0.0](RELEASE_NOTES_2.0.0.md)** — Complete 2.0.0 architectural overview, multi-backend RHI, Vulkan parity, verified optimization benchmarks, advanced rendering, and resource streaming.
+- **[Migration Guide (1.2.0 -> 2.0.0)](docs/MIGRATION_2.0.0.md)** — Upgrade checklist covering `SameMajorVersion`, `RenderStateGuard.h` decoupling, Vulkan CMake options, 20 runtime shaders, and default rendering changes.
+- **[Changelog](CHANGELOG.md)** — Version-by-version release history (`2.0.0`, `1.2.0`, `1.1.0`, `1.0.0`).
+- **[Installation Guide](docs/installation.md)** — Prerequisites, Vulkan SDK setup, unified `AionSDK/` directory layout, `aion-cooker`, and archive verification.
+- **[CMake Integration Guide](docs/cmake-integration.md)** — `Aion::AionEngine` targets, platform routing, Vulkan dependency behavior, shader bundling, and `aion_configure_web_executable`.
+- **[Getting Started Guide](docs/getting-started.md)** — Build your first 2.0.0 application, select OpenGL or Vulkan, configure shadows/post-processing, and stream `.aionpkg` v2 assets.
+- **[Troubleshooting Guide](docs/troubleshooting.md)** — Solutions for CMake discovery, `AION_FORCE_GL33=1`, Vulkan loader/validation diagnostics, and WebGL 2.0 deployment.
+- **[Basic Application Example](examples/basic-application/)** — Minimal standalone consumer project with headless `--test` and `--vulkan` CLI support.
+- Historical Release Notes: [1.2.0](RELEASE_NOTES_1.2.0.md) | [1.1.0](RELEASE_NOTES_1.1.0.md)
 
 ---
 
 ## Example Project
 
 A minimal, independently buildable application demonstrating SDK consumption is provided in [`examples/basic-application/`](examples/basic-application/).
-
-To build and run the example against an installed SDK:
 
 - **Linux:**
   ```bash
@@ -144,4 +154,4 @@ To build and run the example against an installed SDK:
 
 The Aion SDK is open-source software licensed under the **[MIT License](LICENSE)**.
 
-Third-party libraries distributed with or utilized by the SDK (GLFW, GLAD, GLM, Dear ImGui, nlohmann/json, stb_image, TinyGLTF, miniaudio) retain their respective original licenses and copyrights. Detailed attribution and license texts are provided in **[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)**.
+Third-party libraries distributed with or utilized by the SDK (GLFW, GLAD, GLM, TinyGLTF, nlohmann/json, stb_image, miniaudio, stb_vorbis, Basis Universal, Zstandard Decompressor, Vulkan Memory Allocator, and Sandbox-only Dear ImGui) retain their respective original licenses and copyrights. Detailed attribution and full license texts are provided in **[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)**.

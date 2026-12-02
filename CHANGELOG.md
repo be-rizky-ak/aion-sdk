@@ -5,6 +5,54 @@ All notable changes to the Aion SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-11-24
+
+### Added
+- **Unified Multi-Backend RHI & Optional Vulkan 1.1 / 1.3 Backend**:
+  - Internal Render Hardware Interface (`IRHIDevice`, `IRHICommandList`, `IRHIPipelineState`, `IRHIRenderTarget`, `IRHIBuffer`, `IRHITexture`, `IRHISampler`, `IRHIResourceBinding`) decoupling public SDK headers under `include/Aion/` from `<glad/glad.h>`, `<GLES3/gl3.h>`, `<GLFW/glfw3.h>`, and `<vulkan/vulkan.h>`.
+  - Public backend-neutral RHI descriptor headers `Aion/Renderer/RHI/RHIDefinitions.h` and `Aion/Renderer/RHI/RHISynchronization.h` (`GraphicsAPI::OpenGL`, `GraphicsAPI::Vulkan`, `GraphicsAPI::WebGL2`).
+  - Optional desktop Vulkan 1.1 / 1.3 backend (`-DAION_ENABLE_VULKAN=ON`) with Vulkan Memory Allocator (VMA), embedded SPIR-V shaders, swapchain presentation (`FIFO`, `MAILBOX`, `IMMEDIATE`), `0x0` window minimization handling, and verified visual parity against OpenGL (`0.466 / 255` MAE, `36.78 dB` PSNR, zero Khronos validation errors).
+  - Synchronized hardware capability probing (`GpuCapabilities` and `BackendCapabilities` with `DisabledFeatureReasons`) across Vulkan, OpenGL 4.x, OpenGL 3.3 Core (`AION_FORCE_GL33=1`), and WebGL 2.0.
+- **Backend-Specific GPU Optimizations (`BackendOptimizationConfig` & `BackendOptimizationStats`)**:
+  - Global bindless descriptor indexing on Vulkan (`VulkanBindlessManager` `Set 1` partially-bound update-after-bind table + `standard_bindless.frag`) with automatic fallback to cached per-material `VkDescriptorSet`s.
+  - Optional `GL_ARB_bindless_texture` resident handle caching on desktop OpenGL verified via a live GLSL `#extension GL_ARB_bindless_texture : require` compile probe.
+  - Vulkan `LoadOp::DontCare` / `StoreOp::DontCare` attachment ops, folded `VkRenderPass` `finalLayout` transitions eliminating standalone `vkCmdPipelineBarrier` calls, lazily-allocated transient attachments, and optional `VK_KHR_dynamic_rendering`.
+  - Device-owned `VkPipelineCache`, command/device state caching on OpenGL and Vulkan with resource-destruction cache invalidation, OpenGL pass-invariant uniform hoisting, opaque draw state sorting `(Shader, Material, Mesh, quantized depth)`, `MultiDraw*IndirectCount` (`vkCmdDrawIndexedIndirectCount` / `glMultiDrawElementsIndirectCount`), and empty Two-Phase occlusion early-out.
+- **Advanced Rendering Subsystems**:
+  - **GPU Instancing**: `InstancedMesh`, `InstancedMeshComponent`, and octree-based `HierarchicalInstanceBatcher` supporting per-instance world transforms and color tints.
+  - **GPU-Driven Visibility & Two-Phase HZB Occlusion Culling**: `SceneVisibilitySystem`, `HZBPyramid`, `GPUCullingPipeline`, `VisibilityConfig`, and `IndirectDrawBuffer` executing spatial cluster culling, HZB occlusion testing, and indirect draw compaction on Vulkan / OpenGL 4.3+ with automatic CPU fallback on OpenGL 3.3 Core and WebGL 2.0.
+  - **Cascaded & Point-Light Shadow Mapping**: Directional Cascaded Shadow Maps (`DirectionalShadowConfig`, up to 4 cascades in `Texture2DArray`, practical log/uniform splits, texel-snapped stability, cascade blending) and omnidirectional point-light cubemap shadows (`PointShadowConfig`, up to 4 `TextureCube` linear radial depth maps with 3D tangent-disk PCF).
+  - **HDR Post-Processing Pipeline (`PostProcessPipeline` & `PostProcessingConfig`)**: Opt-in offscreen `RGBA16F` HDR rendering (with `RGBA8` fallback), exposure and `ACES` / `Reinhard` / `None` tone mapping, thresholded multi-resolution `Bloom`, and view-space ambient-only bilateral `SSAO`.
+  - **3D Clustered Forward Lighting (`ClusteredLightCuller` & `ClusteredLightingConfig`)**: View-frustum 3D cluster grid scaling up to 4,096 active local point and spot lights using GPU compute + SSBOs on Vulkan 1.1+ / OpenGL 4.3+ and CPU cluster assignment + `RGBA32F` texture fallback on OpenGL 3.3 Core and WebGL 2.0.
+- **Asset Pipeline, Cooked Packages v2 & Resource Streaming**:
+  - **KTX2 & Basis Universal Compressed Textures**: `KTX2Loader`, `TextureCapabilities`, and `TextureFormat` supporting `ETC1S` and `UASTC` transcoding, Zstandard (`Zstd`) supercompression decompression, hardware block-compressed uploads (`BC1`–`BC7`, `ETC2`/`EAC`, `ASTC` 4x4–12x12), and software `RGBA8` fallback.
+  - **Offline Asset Cooker (`aion-cooker`) & `.aionpkg` v1/v2**: Standalone headless CLI tool (`bin/aion-cooker` supporting `cook`, `inspect`, `validate`) and `.aionpkg` (`FORMAT_VERSION = 2`) adding random-access `StreamingIndex` and `StreamingPayloads` with header, section, and per-slice IEEE 802.3 CRC32 verification while retaining backward compatibility with v1 packages.
+  - **Progressive Resource Streaming (`ResourceStreaming`)**: `AssetManager::LoadModelObjectStreamed`, `LoadModelStreamed`, and `LoadTextureStreamed` with coarse mip-tail / base-LOD immediate residency, prioritized `TaskSystem` (`Low`, `Normal`, `High`, `Critical`), bounded per-frame GPU uploads, priority-aware VRAM budget eviction (`StreamingPriority::Pinned` never evicted), and Vulkan dedicated transfer queue + reusable staging pool + VMA `VK_EXT_memory_budget` queries.
+
+### Improved
+- **Desktop OpenGL Context Creation**: Attempts OpenGL 4.3 Core Profile first to enable compute shaders, SSBOs, and indirect drawing, falling back automatically to OpenGL 3.3 Core Profile when 4.3 is unavailable (`AION_FORCE_GL33=1` forces 3.3 Core).
+- **Material & Scene Capabilities**: Added ambient occlusion texture slot (`Material::SetAOTexture`), per-renderer shadow toggles (`MeshRenderer::CastShadows` / `ReceiveShadows`), `PointLight::CastShadows`, `Object3D::SetVisible`, and backend-agnostic `Renderer::RequestScreenshot`.
+- **SDK Distribution & Runtime Shaders**: Expanded `Common/shaders/` from 2 shaders to 20 runtime GLSL shaders, bundled `bin/aion-cooker` in native SDK distributions, and updated `THIRD-PARTY-NOTICES.txt` with Basis Universal, Zstandard Decompressor, and Vulkan Memory Allocator (VMA).
+
+### Changed
+- **Default Rendering Modes**: `DirectionalShadowConfig::Mode` now defaults to `DirectionalShadowMode::Cascaded` (4 cascades), and `ClusteredLightingConfig::Enabled` now defaults to `true`. `PostProcessingConfig::Enabled` remains `false` by default.
+- **Vulkan CMake Dependency Resolution**: When consuming an SDK built with `AION_ENABLE_VULKAN=ON`, `AionEngineConfig.cmake` requires the Vulkan loader (`find_dependency(Vulkan REQUIRED)`). Default OpenGL SDK builds (`AION_ENABLE_VULKAN=OFF`) require no Vulkan dependencies.
+
+### Breaking Changes
+- **Major Semantic Version Increment (`2.0.0`)**: `AionEngineConfigVersion.cmake` enforces `SameMajorVersion`; downstream projects pinning `find_package(AionEngine 1.2.0 ...)` must update their requested version to `2.0.0` (or omit the version constraint).
+- **`RenderStateGuard.h` Header Decoupling**: Removed `#include <glad/glad.h>` and raw OpenGL state member variables from `Aion/Renderer/RenderStateGuard.h` in favor of a backend-neutral pImpl (`IRHIDevice` / `RenderStateSnapshot`). Consumer `.cpp` files relying on transitive GLAD includes from `RenderStateGuard.h` must `#include <glad/glad.h>` directly.
+- **Custom Shader Copy Rules**: Projects manually copying only `standard.vert` and `standard.frag` from `Common/shaders/` must copy the full 20-shader `Common/shaders/` directory when deploying external shader assets.
+
+### Compatibility and Requirements
+- **Native Desktop Requirements**: Standard C++20 compiler (MSVC 2019/2022 on Windows, GCC 10+/Clang 10+ on Linux) and CMake 3.16+. Neither Emscripten nor Ninja is required for native builds. Vulkan SDK / loader is required only when linking against an SDK compiled with `AION_ENABLE_VULKAN=ON`.
+- **WebAssembly Requirements**: Emscripten SDK (`emsdk` 3.1.50 through 3.1.64+) and Ninja (`-G Ninja`), required only when building for WebGL 2.0.
+- **Asset & API Compatibility**: Core C++20 APIs (`Application`, `Window`, `Renderer::Init`, `TaskSystem`, `Mesh`, `Material`, `AssetManager`) retain source compatibility via defaulted parameters, and `.aionpkg` v1 packages continue to load cleanly without recooking.
+
+### Known Limitations
+- **Skeletal Skinning Limit**: Skeletal animation shaders support up to 128 joints per mesh skin across OpenGL, Vulkan, and WebGL 2.0; models exceeding 128 joints log a warning and fall back to unskinned rendering.
+- **WebGL 2.0 Platform Constraints**: WebAssembly / WebGL 2.0 builds run single-threaded on the main browser thread (no `SharedArrayBuffer` / `pthreads`) and do not support Vulkan, compute shaders, SSBOs, indirect draws, bindless textures, or `glPolygonMode` wireframe rendering.
+- **Vulkan Sandbox `DebugOverlay`**: Under `--vulkan`, `DebugOverlay` bypasses `imgui_impl_opengl3` 2D widgets while keeping `DebugRenderer` 3D world-space debug lines active.
+
 ## [1.2.0] - 2026-11-12
 
 ### Added
