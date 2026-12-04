@@ -18,14 +18,14 @@
 #include "Aion/Scene/Scene.h"
 
 /**
- * @brief Minimal example application consuming the public Aion SDK 2.0.0.
+ * @brief Minimal example application consuming the public Aion SDK 2.0.1.
  */
 class BasicApplication : public Aion::Application
 {
 public:
     BasicApplication(bool testMode = false, Aion::GraphicsAPI backend = Aion::GraphicsAPI::OpenGL)
         : Aion::Application(Aion::ApplicationSpecification{
-            .Name = "Aion SDK 2.0.0 - Basic Application",
+            .Name = "Aion SDK 2.0.1 - Basic Application",
             .Width = 800,
             .Height = 600,
             .VSync = true,
@@ -117,7 +117,7 @@ int main(int argc, char** argv)
     }
 
     std::cout << "==========================================" << std::endl;
-    std::cout << " Aion SDK 2.0.0 - Basic Application       " << std::endl;
+    std::cout << " Aion SDK 2.0.1 - Basic Application       " << std::endl;
     std::cout << "==========================================" << std::endl;
 
     BasicApplication app(testMode, backend);

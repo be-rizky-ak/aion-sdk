@@ -1,16 +1,16 @@
 # Getting Started with Aion SDK
 
-This guide walks you through building your first 3D application with the **Aion SDK 2.0.0** C++20 framework across native desktop (**Windows** / **Linux** using OpenGL 4.3/3.3 Core or optional Vulkan 1.1/1.3) and **WebAssembly (WebGL 2.0)**.
+This guide walks you through building your first 3D application with the **Aion SDK 2.0.1** C++20 framework across native desktop (**Windows** / **Linux** using OpenGL 4.3/3.3 Core or optional Vulkan 1.1/1.3) and **WebAssembly (WebGL 2.0)**.
 
 ---
 
 ## 1. Core Architecture Overview
 
-Aion 2.0.0 is organized into clean, backend-neutral subsystems:
+Aion 2.0.1 is organized into clean, backend-neutral subsystems:
 
-- **Application (`Aion::Application`):** Manages window/canvas creation, RHI graphics backend initialization (`GraphicsAPI::OpenGL`, `GraphicsAPI::Vulkan`, or `GraphicsAPI::WebGL2`), per-frame streaming updates (`AssetManager::Update()`), `Renderer::BeginFrame()` / `EndFrame()`, and browser main-loop integration (`emscripten_set_main_loop_arg`).
+- **Application & Persistent Storage (`Aion::Application`, `Aion::FileSystem`):** Manages window/canvas creation, RHI graphics backend initialization (`GraphicsAPI::OpenGL`, `GraphicsAPI::Vulkan`, or `GraphicsAPI::WebGL2`), `assets://` and `save://` virtual file I/O (including automatic Emscripten `IDBFS` `/save` persistence), per-frame streaming updates (`AssetManager::Update()`), `Renderer::BeginFrame()` / `FlushOverlayPass()` / `EndFrame()`, and browser main-loop integration (`emscripten_set_main_loop_arg`).
 - **Scene & Entities (`Aion::Scene`, `Aion::Object3D`, `Aion::Transform`):** Hierarchical scene graph with quaternion rotations, cached world bounds, and components (`CameraComponent`, `CameraControllerComponent`, `MeshRenderer`, `InstancedMeshComponent`, `ModelComponent`, `AnimationComponent`, `AudioSource`, `AudioListener`).
-- **Multi-Backend Renderer (`Aion::Renderer`):** Unified RHI-backed renderer featuring Cascaded Shadow Maps (default), Point-Light Cubemap Shadows, 3D Clustered Forward Lighting (default), Two-Phase GPU HZB Occlusion & Spatial Cluster Culling, GPU Instancing, Image-Based Lighting (IBL), and opt-in HDR Post-Processing (`ACES`/`Reinhard`, Bloom, SSAO).
+- **Multi-Backend 3D & 2D Renderer (`Aion::Renderer`, `Aion::Renderer2D`):** Unified RHI-backed renderer featuring Cascaded Shadow Maps (default), Point-Light Cubemap Shadows, 3D Clustered Forward Lighting (default), Two-Phase GPU HZB Occlusion & Spatial Cluster Culling, GPU Instancing, Image-Based Lighting (IBL) with smooth dual-cubemap transitions (`Renderer::SetEnvironmentTransition`), opt-in HDR Post-Processing (`ACES`/`Reinhard`, Bloom, SSAO), and a post-tone-mapping 2D overlay pass (`Renderer2D`).
 - **Asset Pipeline & Resource Streaming (`Aion::AssetManager`, `Aion::ResourceStreaming`):** Loads glTF 2.0 / GLB models, KTX2 / Basis Universal (`ETC1S` / `UASTC`) compressed textures, and cooked `.aionpkg` v1/v2 packages with progressive background mip and mesh LOD streaming.
 
 ---
@@ -21,7 +21,11 @@ Subclass `Aion::Application`, configure `Aion::ApplicationSpecification`, and ov
 
 ```cpp
 #include "Aion/Core/Application.h"
+#include "Aion/Core/FileSystem.h"
+#include "Aion/Math/Vector2.h"
 #include "Aion/Math/Vector3.h"
+#include "Aion/Math/Vector4.h"
+#include "Aion/Renderer/Renderer2D.h"
 #include "Aion/Scene/Scene.h"
 #include "Aion/Scene/Object3D.h"
 #include <iostream>
@@ -31,7 +35,7 @@ class MyGameApp : public Aion::Application
 public:
     explicit MyGameApp(Aion::GraphicsAPI backend = Aion::GraphicsAPI::OpenGL)
         : Aion::Application(Aion::ApplicationSpecification{
-            .Name = "My First Aion 2.0 Game",
+            .Name = "My First Aion 2.0.1 Game",
             .Width = 1280,
             .Height = 720,
             .VSync = true,
@@ -45,6 +49,9 @@ public:
     {
         std::cout << "[MyGameApp] Initializing scene..." << std::endl;
 
+        // Configure per-application persistent save directory (OS user data on desktop, /save on Web)
+        Aion::FileSystem::SetSaveDirectory(Aion::FileSystem::GetSaveDirectory("MyFirstAionGame"));
+
         auto player = std::make_shared<Aion::Object3D>("Player");
         player->Transform.Position = Aion::Vector3(0.0f, 0.0f, -5.0f);
         GetScene()->Add(player);
@@ -55,9 +62,18 @@ public:
         // Per-frame gameplay logic
     }
 
+    void OnOverlayRender() override
+    {
+        // Cross-backend 2D HUD / UI pass (renders after HDR tone mapping on Vulkan, OpenGL, & WebGL2)
+        Aion::Renderer2D::DrawQuad(
+            Aion::Vector2(20.0f, 20.0f),
+            Aion::Vector2(220.0f, 36.0f),
+            Aion::Vector4(0.10f, 0.14f, 0.22f, 0.85f));
+    }
+
     void OnRender() override
     {
-        // Optional custom passes (the active scene renders automatically)
+        // Optional custom passes (the active 3D scene & 2D overlay pass render automatically)
     }
 
     void OnDestroy() override
@@ -190,6 +206,6 @@ python3 -m http.server 8080 -d build_web
 ## 6. Next Steps
 
 - Explore the **[Public C++20 API Reference](API_REFERENCE.md)** for complete class/function signatures, ownership/concurrency rules, and subsystem examples.
-- Review [Release Notes 2.0.0](../RELEASE_NOTES_2.0.0.md) for full details on multi-backend rendering and GPU optimizations.
+- Review [Release Notes 2.0.1](../RELEASE_NOTES_2.0.1.md) and [Release Notes 2.0.0](../RELEASE_NOTES_2.0.0.md) for full details on persistent storage, `Renderer2D`, environment transitions, multi-backend rendering, and GPU optimizations.
 - Read the [2.0.0 Migration Guide](MIGRATION_2.0.0.md) if upgrading from `1.2.0`.
 - Follow the [Installation Guide](installation.md), [CMake Integration Guide](cmake-integration.md), and [Troubleshooting Guide](troubleshooting.md).

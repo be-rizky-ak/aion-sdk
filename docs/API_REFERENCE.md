@@ -1,6 +1,6 @@
-# Aion SDK 2.0.0 — Public C++20 API Reference
+# Aion SDK 2.0.1 — Public C++20 API Reference
 
-This document provides the developer-facing **C++20 Public API Reference** for **Aion Engine SDK 2.0.0**. Every header path, namespace, class, struct, enum, method signature, default argument, and ownership rule documented here is verified directly against the installed public SDK headers under `include/Aion/` (`<Aion/...>`).
+This document provides the developer-facing **C++20 Public API Reference** for **Aion Engine SDK 2.0.1**. Every header path, namespace, class, struct, enum, method signature, default argument, and ownership rule documented here is verified directly against the installed public SDK headers under `include/Aion/` (`<Aion/...>`).
 
 > **Public Header Isolation Guarantee:** Installed headers under `include/Aion/` contain **zero** transitive `<glad/glad.h>`, `<GLES3/gl3.h>`, `<GLFW/glfw3.h>`, or `<vulkan/vulkan.h>` includes. Internal Render Hardware Interface implementations (`IRHIDevice`, `OpenGLDevice`, `VulkanDevice`, `VulkanSwapchain`, etc.) are strictly private to `AionEngine`; only backend-neutral descriptors in `<Aion/Renderer/RHI/RHIDefinitions.h>` and `<Aion/Renderer/RHI/RHISynchronization.h>` are part of the public SDK surface. Note that there is no `<Aion/Aion.h>` umbrella header—include the specific subsystem headers your translation unit uses.
 
@@ -34,6 +34,7 @@ This document provides the developer-facing **C++20 Public API Reference** for *
   - [5.4 `GpuCapabilities`, `GpuCaps` & `BackendCapabilities`](#54-gpucapabilities-gpucaps--backendcapabilities)
   - [5.5 `BackendOptimizationConfig` & `BackendOptimizationStats`](#55-backendoptimizationconfig--backendoptimizationstats)
   - [5.6 `DebugRenderer`](#56-debugrenderer)
+  - [5.7 `Renderer2D` & `Overlay2DStats`](#57-renderer2d--overlay2dstats)
 - [6. Lighting, PBR Materials, Shaders & IBL](#6-lighting-pbr-materials-shaders--ibl)
   - [6.1 Directional, Point & Spot Lights (`Light.h` & `Renderer`)](#61-directional-point--spot-lights-lighth--renderer)
   - [6.2 `Material`, `MaterialInstance`, `MaterialTextureSlot` & `AlphaMode`](#62-material-materialinstance-materialtextureslot--alphamode)
@@ -69,6 +70,7 @@ This document provides the developer-facing **C++20 Public API Reference** for *
   - [12.7 GPU Instanced Meshes (`InstancedMeshComponent`)](#127-gpu-instanced-meshes-instancedmeshcomponent)
   - [12.8 Clustered Lighting, GPU Visibility, Backend Optimizations & HDR Post-Processing](#128-clustered-lighting-gpu-visibility-backend-optimizations--hdr-post-processing)
   - [12.9 Cooked `.aionpkg` Packages, `ResourceStreaming`, Animation & Spatial Audio](#129-cooked-aionpkg-packages-resourcestreaming-animation--spatial-audio)
+  - [12.10 `Renderer2D` HUD Overlays, Environment Transitions & Persistent Save Storage](#1210-renderer2d-hud-overlays-environment-transitions--persistent-save-storage)
 - [13. Ownership, Concurrency & Resource Lifetime Guidelines](#13-ownership-concurrency--resource-lifetime-guidelines)
 - [14. Backend & Platform Compatibility Notes](#14-backend--platform-compatibility-notes)
 - [15. Related Documentation](#15-related-documentation)
@@ -83,7 +85,7 @@ Aion is structured around a single top-level `Aion::Application` host that owns 
 Aion::Application
  ├── Owns: Aion::Window      (OS window + OpenGL 4.3/3.3 Core, Vulkan surface, or WebGL2 canvas)
  ├── Owns: Aion::Renderer    (Internal RHI device, CSM/Point shadows, ClusteredLightCuller,
- │                            SceneVisibilitySystem, HZBPyramid, PostProcessPipeline)
+ │                            SceneVisibilitySystem, HZBPyramid, PostProcessPipeline, Renderer2D)
  ├── Owns: Aion::Scene       (Active CameraComponent + root std::shared_ptr<Object3D> graph)
  │          └── Aion::Object3D
  │               ├── Aion::Transform (Local TRS; composes hierarchical world Matrix4)
@@ -93,11 +95,12 @@ Aion::Application
  │                     InstancedMeshComponent, ModelComponent, AnimationComponent,
  │                     RotatorComponent, AudioSource, AudioListener, custom Components)
  └── Coordinates Static Subsystems:
-      ├── Aion::Log & Aion::FileSystem   (Console sink control & virtual/physical file I/O)
+      ├── Aion::Log & Aion::FileSystem   (Console sink control, assets:// & save:// I/O, IDBFS persistence)
       ├── Aion::Time & Aion::Input       (Frame delta/FPS history & keyboard/mouse polling)
       ├── Aion::TaskSystem               (Priority worker pool + main-thread callback queue)
       ├── Aion::AssetManager             (Texture/Shader/Model caches + incremental GPU upload)
       ├── Aion::ResourceStreaming        (Progressive .aionpkg v2 / KTX2 mip & LOD residency)
+      ├── Aion::Renderer2D               (RHI-backed post-tone-mapping 2D HUD / UI overlay pass)
       └── Aion::AudioSystem              (Master/Music/SFX submixes, clip cache, 3D spatial audio)
 ```
 
@@ -105,11 +108,11 @@ Aion::Application
 
 1. **`Application(const ApplicationSpecification& spec)` Constructor:**
    1. `Log::Init()` and `Log::SetConsoleLoggingEnabled(spec.EnableConsoleLogging)`
-   2. `FileSystem::Init()`
+   2. `FileSystem::Init()` (configures `assets://` and `save://` roots; on WebAssembly, `/save` is pre-mounted and hydrated from IndexedDB via `aion_idbfs_pre.js` before `main()`)
    3. Backend resolution (`GraphicsAPI::WebGL2` forced on `__EMSCRIPTEN__`; `GraphicsAPI::Vulkan` falls back to `GraphicsAPI::OpenGL` if built without `AION_ENABLE_VULKAN=1`)
    4. `new Window(spec.Width, spec.Height, spec.Name, spec.Backend)` and `SetVSync(spec.VSync)`
    5. `Input::Initialize(m_window->GetNativeWindow())` and window event callback binding (`OnEvent`)
-   6. `new Renderer()`, `m_renderer->Init(spec.Backend, m_window)`, `m_renderer->OnResize(spec.Width, spec.Height)`
+   6. `new Renderer()`, `m_renderer->Init(spec.Backend, m_window)` (also initializes `Renderer2D`), `m_renderer->OnResize(spec.Width, spec.Height)`
    7. `new Scene()`
    8. `TaskSystem::Init()`, `AssetManager::Init()` (which initializes `TextureLibrary` and `ResourceStreaming`), and `AudioSystem::Init()`
 2. **`Application::Run()`:**
@@ -117,14 +120,14 @@ Aion::Application
    2. Invokes `m_scene->Start()` (`Component::OnStart()` on initial components)
    3. Runs `RunFrame()` each frame (`while` loop on desktop; `emscripten_set_main_loop_arg` on WebAssembly):
       - `Time::Update()` -> `Input::Update()` -> `TaskSystem::ExecuteMainThreadQueue()` -> `AssetManager::Update()` (drains async model GPU creation + `ResourceStreaming::Update()`) -> `Shader::CheckForReloads()` -> `AudioSystem::Update(dt)` -> `m_scene->Update(dt)` -> `OnUpdate()`
-      - `m_renderer->BeginFrame()` -> `m_renderer->Render(m_scene)` -> `OnRender()` -> `m_renderer->EndFrame()`
+      - `m_renderer->BeginFrame()` -> `m_renderer->Render(m_scene)` -> `OnOverlayRender()` -> `m_renderer->FlushOverlayPass()` -> `OnRender()` -> `m_renderer->EndFrame()`
       - `m_window->SwapBuffers()` -> `m_window->PollEvents()`
-   4. Invokes `OnDestroy()` when the loop exits.
+   4. Invokes `OnDestroy()` and `FileSystem::FlushPersistentStorage()` when the loop exits (`Application::Close()` and `WindowClose` events also trigger `FileSystem::FlushPersistentStorage()`).
 3. **`~Application()` Destructor:**
    1. Deletes `m_scene` (destroying `Object3D` hierarchies and `Component` instances while the GPU context is still alive)
    2. `AudioSystem::Shutdown()` -> `TaskSystem::Shutdown()` -> `AssetManager::Shutdown()` (`Clear()`, `ResourceStreaming::Shutdown()`, `TextureLibrary::Shutdown()`)
-   3. `m_renderer->Shutdown()` and deletes `m_renderer`
-   4. `FileSystem::Shutdown()`, deletes `m_window` (destroying the graphics context last), and calls `Log::Shutdown()`.
+   3. `m_renderer->Shutdown()` (including `Renderer2D::Shutdown()`) and deletes `m_renderer`
+   4. `FileSystem::Shutdown()` (flushes any remaining persistent save data), deletes `m_window` (destroying the graphics context last), and calls `Log::Shutdown()`.
 
 ---
 
@@ -143,14 +146,16 @@ Aion::Application
     - `bool EnableConsoleLogging = (AION_ENABLE_CONSOLE_LOG != 0)`
     - `GraphicsAPI Backend = GraphicsAPI::OpenGL`
   - `Application()` / `Application(const ApplicationSpecification& spec)` / `virtual ~Application()`
-  - `void Run()` — Executes `OnCreate()`, `Scene::Start()`, the main frame loop, and `OnDestroy()`.
-  - `void RunFrame()` — Executes one complete update + render + swap/poll iteration.
+  - `void Run()` — Executes `OnCreate()`, `Scene::Start()`, the main frame loop, `OnDestroy()`, and `FileSystem::FlushPersistentStorage()`.
+  - `void RunFrame()` — Executes one complete update + 3D render + 2D overlay pass + swap/poll iteration.
+  - `void Close()` — Marks the application stopped (`m_running = false`), signals `Window::SetShouldClose(true)`, and invokes `FileSystem::FlushPersistentStorage()`.
   - `bool IsRunning() const` — Returns `true` if window and graphics context initialization succeeded and the app has not closed.
-  - Lifecycle virtuals: `virtual void OnCreate()`, `virtual void OnUpdate()`, `virtual void OnRender()`, `virtual void OnEvent(Event& event)`, `virtual void OnDestroy()`.
+  - Lifecycle virtuals: `virtual void OnCreate()`, `virtual void OnUpdate()`, `virtual void OnOverlayRender()`, `virtual void OnRender()`, `virtual void OnEvent(Event& event)`, `virtual void OnDestroy()`.
   - Accessors (non-owning raw pointers owned by `Application`): `Scene* GetScene() const`, `Renderer* GetRenderer() const`, `Window* GetWindow() const`, `const ApplicationSpecification& GetSpecification() const`.
   - Timing metrics: `float GetAppUpdateLoopTimeMs() const`, `float GetSceneAndAnimUpdateTimeMs() const`.
 - **Usage Notes:**
   - Always check `if (!app.IsRunning())` before calling `app.Run()` in headless or CI environments where display creation can fail.
+  - Override `OnOverlayRender()` (paired with `Aion::Renderer2D`) for cross-backend 2D HUD, UI, sprite, outline, and scissor-clipped overlays—it executes deterministically after HDR post-processing and tone mapping across Vulkan, OpenGL, and WebGL 2.0. `OnRender()` remains available and backward-compatible for OpenGL/WebGL 2.0 developer overlays (such as Dear ImGui).
   - If you override `OnEvent(Event& event)`, call `Application::OnEvent(event)` so built-in `WindowClose`, `WindowResize` (renderer + camera aspect updates), and `Scene::OnEvent` propagation remain active.
 
 ### 2.2 `GraphicsAPI` & Public RHI Definitions
@@ -209,19 +214,26 @@ Aion::Application
 ### 2.6 `FileSystem`, `AssetPath` & `UUID`
 - **Headers:** `#include <Aion/Core/FileSystem.h>`, `#include <Aion/Assets/AssetPath.h>`, `#include <Aion/Core/UUID.h>`
 - **Namespace:** `Aion`
-- **Purpose:** Virtual path resolution (`assets://...`), physical file inspection, whole-file and byte-range random-access reads (used by `.aionpkg` v2 streaming), and 64-bit unique identifiers.
+- **Purpose:** Virtual path resolution (`assets://...` for read-only assets and `save://...` for mutable user saves), cross-platform & WebAssembly (`IDBFS` + `localStorage`) persistent save storage, physical file inspection, whole-file and byte-range random-access reads (used by `.aionpkg` v2 streaming), and 64-bit unique identifiers.
 - **Important Functions & Classes:**
   - `FileSystem`:
     - `static void Init()`, `static void Shutdown()`
     - `static void SetBaseDirectory(const std::string& path)` / `static std::string GetBaseDirectory()`
     - `static void SetAssetDirectory(const std::string& path)` / `static std::string GetAssetDirectory()`
-    - `static std::string NormalizePath(const std::string& path)` / `static std::string ResolvePath(const std::string& path)`
+    - Persistent save directory management:
+      - `static void SetSaveDirectory(const std::string& path)` / `static std::string GetSaveDirectory()` — Configures and queries the active root directory backing `save://` (defaults to `"/save"` on WebAssembly and `GetUserSaveDirectory("Aion")` on desktop).
+      - `static std::string GetSaveDirectory(const std::string& appName)` — Resolves **and creates** a sanitized per-application persistent save directory (`/save/<sanitizedAppName>` or `/save` on WebAssembly; `%APPDATA%/<sanitizedAppName>` on Windows with `%LOCALAPPDATA%`/`%USERPROFILE%` fallbacks; `$XDG_DATA_HOME/<sanitizedAppName>` or `~/.local/share/<sanitizedAppName>` on Linux; `~/Library/Application Support/<sanitizedAppName>` on macOS) without overwriting any custom root set via `SetSaveDirectory(path)`.
+      - `static std::string GetUserSaveDirectory(const std::string& appName = "Aion")` — Resolves the sanitized platform-specific user save path without creating directories on disk.
+      - `static bool RemoveFile(const std::string& path)` — Deletes a regular file (rejects directories) and records Web deletion tombstones so removed saves do not resurrect on browser reload.
+      - `static bool FlushPersistentStorage()` — Explicitly flushes pending save writes without blocking the main thread (returns `true` immediately on desktop; on WebAssembly, cancels any pending ~250 ms debounce timer, updates the synchronous `localStorage` mirror for files `<= 512 KB`, and initiates a serialized non-blocking `FS.syncfs(false, ...)` commit to IndexedDB).
+    - Path normalization & URI resolution: `static std::string NormalizePath(const std::string& path)`, `static std::string ResolvePath(const std::string& path)` (resolves `assets://` and `save://`, clamping `..` segments inside `save://` so paths cannot escape `GetSaveDirectory()`).
     - Queries: `Exists(path)`, `IsFile(path)`, `IsDirectory(path)`, `GetFileSize(path)`, `GetExtension(path)`, `GetFileName(path)`, `GetFileNameWithoutExtension(path)`, `GetParentPath(path)`, `CreateDirectories(path)`
     - I/O: `ReadFileToString(path)`, `ReadFileToBytes(path)`, `bool ReadFileRange(path, uint64_t offset, size_t size, std::vector<uint8_t>& outBytes)`, `std::vector<uint8_t> ReadFileRange(path, uint64_t offset, size_t size)`, `WriteFileFromString(path, content)`, `WriteFileFromBytes(path, bytes)`
   - `AssetPath`:
     - Wraps physical or `assets://` virtual paths (`AssetPath(path)`, `IsVirtual()`, `GetVirtualPath()`, `GetPhysicalPath()`, `GetExtension()`, `GetFileName()`, `AssetPath::Resolve(path)`, `AssetPath::ToVirtual(path)`).
   - `UUID`:
     - Randomly generated or explicit 64-bit identifier (`UUID()`, `UUID(uint64_t)`, `operator uint64_t() const`, `std::hash<Aion::UUID>`).
+- **WebAssembly Persistence Notes:** `Web.cmake` and `AionEngineConfig.cmake` automatically link `-lidbfs.js` and `--pre-js aion_idbfs_pre.js`, mounting `IDBFS` at `/save` and hydrating IndexedDB + `localStorage` records via `addRunDependency('aion_idbfs_save_init')` (3,000 ms timeout fallback) *before* `main()` starts. Closing writable files under `/save` (including raw `std::ofstream` / `FILE*` streams) automatically mirrors files `<= 512 KB` to `localStorage` and schedules a ~250 ms debounced `FS.syncfs(false, ...)` flush; call `FileSystem::FlushPersistentStorage()` explicitly after critical checkpoints or large (`> 512 KB`) saves.
 
 ### 2.7 Math Types (`Aion/Math/*`)
 - **Headers:** `<Aion/Math/Math.h>`, `<Aion/Math/Vector2.h>`, `<Aion/Math/Vector3.h>`, `<Aion/Math/Vector4.h>`, `<Aion/Math/Quaternion.h>`, `<Aion/Math/Matrix4.h>`, `<Aion/Math/AABB.h>`, `<Aion/Math/Ray.h>`, `<Aion/Math/Frustum.h>`
@@ -389,18 +401,22 @@ Aion::Application
 ### 5.1 `Renderer` & `RenderStats`
 - **Header:** `#include <Aion/Renderer/Renderer.h>`
 - **Namespace:** `Aion`
-- **Purpose:** High-level multi-backend 3D renderer orchestrating directional/point shadow passes, 3D clustered light culling, Two-Phase GPU HZB occlusion & spatial cluster culling, forward PBR + skybox + IBL shading, HDR post-processing, and frame capture.
+- **Purpose:** High-level multi-backend 3D renderer orchestrating directional/point shadow passes, 3D clustered light culling, Two-Phase GPU HZB occlusion & spatial cluster culling, forward PBR + skybox + single/dual-cubemap IBL shading, HDR post-processing, the post-tone-mapping 2D overlay pass (`Renderer2D`), and frame capture.
 - **Important Functions:**
-  - Lifecycle: `Init(GraphicsAPI api = GraphicsAPI::OpenGL, Window* window = nullptr)`, `BeginFrame()`, `Render(Scene* scene)`, `EndFrame()`, `Shutdown()`, `OnResize(uint32_t width, uint32_t height)`.
+  - Lifecycle & Overlay Hooks:
+    - `Init(GraphicsAPI api = GraphicsAPI::OpenGL, Window* window = nullptr)`, `BeginFrame()`, `Render(Scene* scene)`, `FlushOverlayPass()`, `EndFrame()`, `Shutdown()`, `OnResize(uint32_t width, uint32_t height)`.
+    - `void SetOverlayRenderCallback(std::function<void()> callback)` — Optional callback invoked prior to overlay flushing (useful in standalone `Renderer` loops without `Application::OnOverlayRender()`).
   - Capabilities & Telemetry:
     - `static const BackendCapabilities& GetCapabilities()`
     - `GraphicsAPI GetBackendAPI() const`
-    - `const RenderStats& GetStats() const` — Per-frame draw calls, instanced/indirect counts, shadow passes, clustered light counts, visibility/HZB stats, `RenderStats::Optimization` (`BackendOptimizationStats`), and `RenderStats::Streaming` (`StreamingStats`).
-  - Lighting & Environment:
+    - `const RenderStats& GetStats() const` — Per-frame draw calls, instanced/indirect counts, shadow passes, post-process counts, 2D overlay counts (`OverlayDrawCalls`, `OverlayQuadCount`), clustered light counts, visibility/HZB stats, `RenderStats::Optimization` (`BackendOptimizationStats`), and `RenderStats::Streaming` (`StreamingStats`).
+  - Lighting, Environment & Smooth Environment Transitions:
     - `SetLightDirection(const Vector3&)`, `SetLightColor(const Vector3&)`, `SetAmbientColor(const Vector3&)` (and `Get*` counterparts)
     - `AddPointLight(const PointLight&)`, `ClearPointLights()`, `GetPointLights()`, `GetPointLightsMutable()`
     - `AddSpotLight(const SpotLight&)`, `ClearSpotLights()`, `GetSpotLights()`, `GetSpotLightsMutable()`
-    - `SetEnvironmentMap(const std::shared_ptr<EnvironmentMap>&)`, `GetEnvironmentMap()`, `SetIBLEnabled(bool)` / `IsIBLEnabled()`, `SetShowSkybox(bool)` / `IsShowSkybox()`
+    - `SetEnvironmentMap(const std::shared_ptr<EnvironmentMap>&)`, `GetEnvironmentMap()`, `SetIBLEnabled(bool)` / `IsIBLEnabled()`, `SetShowSkybox(bool)` / `IsShowSkybox()` (`SetEnvironmentMap` cancels any active dual-environment transition, clearing the secondary map and resetting `blend = 0.0f`).
+    - `void SetEnvironmentTransition(const std::shared_ptr<EnvironmentMap>& envA, const std::shared_ptr<EnvironmentMap>& envB, float blend)` — Smoothly interpolates skybox, diffuse irradiance, and roughness-LOD specular prefilter cubemaps between `envA` (`0.0f`) and `envB` (`1.0f`), clamping `blend` to `[0.0f, 1.0f]` (`NaN` sanitized to `0.0f`) without regenerating GPU cubemaps. Null/invalid/identical maps fall back deterministically to single-map rendering.
+    - `std::shared_ptr<EnvironmentMap> GetSecondaryEnvironmentMap() const`, `float GetEnvironmentBlend() const`, `bool IsEnvironmentTransitionActive() const`.
   - Visibility, Shadows, PostFX, Clustered Lighting & Backend Optimization Controls:
     - `SetFrustumCullingEnabled(bool)`, `SetGPUDrivenRenderingEnabled(bool)`, `SetIndirectDrawingEnabled(bool)`, `SetHierarchicalBatchingEnabled(bool)`
     - `SetVisibilityConfig(const VisibilityConfig&)` / `GetVisibilityConfig()`, `GetHZBPyramid()`, `GetSceneVisibilitySystem()`
@@ -409,17 +425,18 @@ Aion::Application
     - `SetClusteredLightingConfig(const ClusteredLightingConfig&)` / `GetClusteredLightingConfig()`, `GetLastClusteredFrameData()`
     - `SetBackendOptimizationConfig(const BackendOptimizationConfig&)` / `GetBackendOptimizationConfig()`, `GetBackendOptimizationStats()`
     - `SetWireframe(bool)` / `IsWireframe()` (desktop OpenGL & Vulkan `fillModeNonSolid`; no-op on WebGL 2.0)
-    - `void RequestScreenshot(const std::string& filepath)` — Captures the rendered frame to disk in a backend-neutral manner.
+    - `void RequestScreenshot(const std::string& filepath)` — Flushes pending 2D overlays and captures the combined 3D + 2D rendered frame to disk in a backend-neutral manner.
 
 ### 5.2 `RenderCommand`, `VertexArray`, `RenderQueue` & `DrawCommand`
 - **Headers:** `#include <Aion/Renderer/RenderCommand.h>`, `#include <Aion/Renderer/VertexArray.h>`, `#include <Aion/Renderer/RenderQueue.h>`
 - **Namespace:** `Aion`
-- **Purpose:** Low-level state application, viewport/readback helpers, dynamic vertex array submission, and sorted opaque/transparent/shadow draw queues.
+- **Purpose:** Low-level OpenGL/WebGL2 state application, viewport/readback helpers, dynamic vertex array submission, and sorted opaque/transparent/shadow draw queues.
 - **Important Functions & Structs:**
   - `enum class PrimitiveType { Triangles, Lines, Points }`
   - `RenderCommand`: `Init()`, `ApplyState(const RenderState&)`, `GetCurrentState()`, `SetViewport(x, y, width, height)`, `GetViewport(int viewport[4])`, `ReadPixels(x, y, width, height, outData, rgba = true)`, `Clear(color = true, depth = true)`, `Flush()`, `Finish()`.
   - `VertexArray`: Move-only dynamic vertex helper (`SetLayout(componentCounts)`, `SetDynamicVertexBuffer(data, sizeBytes)`, `DrawArrays(vertexCount, mode = PrimitiveType::Triangles)`).
   - `DrawCommand` & `RenderQueue`: `Clear()`, `Submit(...)`, `SubmitInstanced(...)`, `SubmitIndirect(...)`, `SubmitCommand(DrawCommand)`, `SubmitShadowCaster(DrawCommand)`, `Sort(bool enableOpaqueStateSorting = true)`, `GetOpaqueQueue()`, `GetTransparentQueue()`, `GetShadowCasterQueue()`.
+- **Cross-Backend Note:** `RenderCommand` and `VertexArray` (along with manual `Shader::Use()`) issue OpenGL/WebGL2 calls directly and do not record into Vulkan render passes. Use `Aion::Renderer2D` ([Section 5.7](#57-renderer2d--overlay2dstats)) for portable 2D UI/HUD rendering across Vulkan, OpenGL, and WebGL 2.0.
 
 ### 5.3 `RenderState` & `RenderStateGuard`
 - **Headers:** `#include <Aion/Renderer/RenderState.h>`, `#include <Aion/Renderer/RenderStateGuard.h>`
@@ -471,6 +488,40 @@ Aion::Application
   - `static void DrawRay(const Ray& ray, float length = 1.0f, const Vector4& color = Vector4(1.0f, 1.0f, 0.0f, 1.0f))`
   - `static void Flush(const Matrix4& viewProjMatrix)` / `static void Clear()`
 - **Usage Notes:** Queue debug primitives during `OnUpdate()` or `OnRender()`; `Renderer` flushes queued debug lines automatically during scene rendering, or call `Flush(viewProj)` in custom passes.
+
+### 5.7 `Renderer2D` & `Overlay2DStats`
+- **Header:** `#include <Aion/Renderer/Renderer2D.h>`
+- **Namespace:** `Aion`
+- **Purpose:** Backend-independent, RHI-backed 2D overlay rendering subsystem executing deterministically **after** 3D scene rendering, HDR exposure, Bloom, SSAO, and tone mapping (`PostProcessPipeline`) and **before** swapchain presentation across Vulkan 1.1/1.3, Desktop OpenGL 4.x / 3.3 Core, and WebGL 2.0.
+- **Important Structs & Static Methods:**
+  - `struct Overlay2DStats`:
+    - `uint32_t DrawCalls = 0`
+    - `uint32_t QuadCount = 0`
+    - `uint32_t VertexCount = 0`
+    - `uint32_t BatchCount = 0`
+  - Lifecycle (managed automatically by `Renderer::Init` / `Renderer::Shutdown`):
+    - `static void Init()`, `static void Shutdown()`, `static bool IsInitialized()`
+  - Projection state (captured per submitted primitive; top-left pixel coordinates `(0, 0) -> (viewportWidth, viewportHeight)` by default):
+    - `static void SetCustomProjection(const Matrix4& projection)`
+    - `static void UseScreenSpaceProjection()`
+    - `static bool IsUsingCustomProjection()`
+    - `static Matrix4 BuildScreenSpaceProjection(uint32_t viewportWidth, uint32_t viewportHeight)`
+  - Screen-space scissor clipping stack (top-left pixel coordinates; nested pushes compute rectangle intersections automatically):
+    - `static void PushScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)`
+    - `static void PopScissor()`
+    - `static void ClearScissors()`
+  - 2D drawing primitives (`position` is top-left corner in screen-space mode; lower `layer` values render first, and equal `layer` preserves exact submission order):
+    - `static void DrawQuad(const Vector2& position, const Vector2& size, const Vector4& color, int32_t layer = 0)`
+    - `static void DrawQuad(const Vector2& position, const Vector2& size, const std::shared_ptr<Texture>& texture, const Vector4& tintColor = Vector4(1.0f, 1.0f, 1.0f, 1.0f), const Vector4& uvRect = Vector4(0.0f, 0.0f, 1.0f, 1.0f), int32_t layer = 0)`
+    - `static void DrawRotatedQuad(const Vector2& position, const Vector2& size, float rotationRadians, const Vector4& color, int32_t layer = 0)`
+    - `static void DrawRotatedQuad(const Vector2& position, const Vector2& size, float rotationRadians, const std::shared_ptr<Texture>& texture, const Vector4& tintColor = Vector4(1.0f, 1.0f, 1.0f, 1.0f), const Vector4& uvRect = Vector4(0.0f, 0.0f, 1.0f, 1.0f), int32_t layer = 0)`
+    - `static void DrawRectOutline(const Vector2& position, const Vector2& size, const Vector4& color, float thickness = 1.0f, int32_t layer = 0)`
+    - `static void DrawLine(const Vector2& start, const Vector2& end, const Vector4& color, float thickness = 1.0f, int32_t layer = 0)`
+  - Queue, stats & flush helpers (driven automatically by `Renderer::BeginFrame`, `FlushOverlayPass`, and `EndFrame`):
+    - `static void BeginFrame()`, `static bool HasPendingCommands()`, `static uint32_t GetPendingQuadCount()`, `static void DiscardPendingCommands()`
+    - `static void ResetStats()`, `static Overlay2DStats GetStats()`
+    - `static void Flush(uint32_t viewportWidth, uint32_t viewportHeight, bool clearTargetIfFirstPass = false, const Vector4& clearColor = Vector4(0.1f, 0.1f, 0.2f, 1.0f))`
+- **Usage Notes:** Submit HUD/UI overlays inside `Application::OnOverlayRender()` (or via `Renderer::SetOverlayRenderCallback(...)` in custom loops). Colors are authored in perceptual sRGB `[0, 1]` and remain unaffected by 3D HDR exposure, Bloom, SSAO, or ACES/Reinhard tone mapping, and pure-2D scenes without an active `CameraComponent` clear and render cleanly on all backends.
 
 ---
 
@@ -562,20 +613,21 @@ Aion::Application
     - `Shader(const std::string& vertexPath, const std::string& fragmentPath, const std::string& name = "")`
     - `Use()`, `SetInt`, `SetInt4`, `SetFloat`, `SetVec2`, `SetVec3`, `SetVec4`, `SetMat4`, `SetMat3`, `SetMat4Array`, `CheckAndReload()`, `Reload()`, `static void CheckForReloads()`.
   - `ShaderLibrary`: `Init()`, `Shutdown()`, `Add(name, shader)`, `Exists(name)`, `Get(name)`, `GetDefault()`.
-  - `BuiltinShaders.h` (`Aion::Shaders`): Embedded fallback sources (`StandardVertex`, `StandardFragment`, `ShadowVertex`, `ShadowFragment`, `PointShadowVertex`, `PointShadowFragment`, `PostFXFullscreenVertex`, `SSAOGeometryVertex`, `SSAOGeometryFragment`, `SSAOFragment`, `SSAOBlurFragment`, `BloomDownsampleFragment`, `BloomUpsampleFragment`, `ToneMapFragment`, `ClusterLightCullCompute`, `HZBDownsampleCompute`, `HZBDownsampleFragment`, `InstanceCullCompute`, `VisibilityClusterCullCompute`, `VisibilityObjectCullCompute`). Automatically selects `#version 300 es` on Emscripten vs `#version 330 core` / `#version 430 core` on desktop.
+  - `BuiltinShaders.h` (`Aion::Shaders`): Embedded fallback sources (`StandardVertex`, `StandardFragment`, `ShadowVertex`, `ShadowFragment`, `PointShadowVertex`, `PointShadowFragment`, `PostFXFullscreenVertex`, `SSAOGeometryVertex`, `SSAOGeometryFragment`, `SSAOFragment`, `SSAOBlurFragment`, `BloomDownsampleFragment`, `BloomUpsampleFragment`, `ToneMapFragment`, `ClusterLightCullCompute`, `HZBDownsampleCompute`, `HZBDownsampleFragment`, `InstanceCullCompute`, `VisibilityClusterCullCompute`, `VisibilityObjectCullCompute`, `Overlay2DVertex`, `Overlay2DFragment`). Oversized shaders (`StandardFragment` and `VisibilityObjectCullCompute`) are exposed as `extern const char* const` pointers assembled at compile time in `.rodata` (`BuiltinShaders.cpp`) to avoid MSVC `C2026` literal limits. Automatically adapts `#version 300 es` on Emscripten vs `#version 330 core` / `#version 430 core` on desktop.
   - `IBLShaders.h` (`Aion::Shaders`): Embedded cubemap/IBL convolution shaders (`EquirectToCubemapVertex/Fragment`, `IrradianceVertex/Fragment`, `SpecularPrefilterVertex/Fragment`, `BRDFLUTVertex/Fragment`, `SkyboxVertex/Fragment`).
 
 ### 6.5 `EnvironmentMap`
 - **Header:** `#include <Aion/Renderer/EnvironmentMap.h>`
 - **Namespace:** `Aion`
 - **Purpose:** Generates and owns skybox environment cubemaps, diffuse irradiance cubemaps, GGX specular prefiltered mipmapped cubemaps, and split-sum BRDF LUT textures across OpenGL, Vulkan, and WebGL 2.0.
-- **Important Factory Functions:**
+- **Important Factory & Binding Functions:**
   - `static std::shared_ptr<EnvironmentMap> CreateFromEquirectangular(const std::string& filepath)` — Loads an `.hdr` / equirectangular image and bakes IBL maps.
   - `static std::shared_ptr<EnvironmentMap> CreateFromImage(const std::shared_ptr<Image>& image)`
   - `static std::shared_ptr<EnvironmentMap> CreateFromCubemap(const std::shared_ptr<Texture>& cubemap)`
   - `static std::shared_ptr<EnvironmentMap> CreateProcedural()` — Generates a procedural HDR sky and bakes full IBL maps without external files.
+  - Binding helpers: `Bind(irradianceSlot = 6, prefilterSlot = 7, brdfLutSlot = 8)`, `Unbind(irradianceSlot = 6, prefilterSlot = 7, brdfLutSlot = 8)`, `BindIBLCubemaps(uint32_t irradianceSlot, uint32_t prefilterSlot)`, `UnbindIBLCubemaps(uint32_t irradianceSlot, uint32_t prefilterSlot)`, `BindEnvironmentCubemap(slot = 0)`, `UnbindEnvironmentCubemap(slot = 0)`.
   - `bool IsValid() const`, `static void ClearCache()`, `static void CleanupStaticResources()`.
-- **Usage Notes:** Pass the returned `std::shared_ptr<EnvironmentMap>` to `renderer->SetEnvironmentMap(envMap)` on the main thread after `Renderer::Init` (e.g., inside `Application::OnCreate()`).
+- **Usage & Lifetime Notes:** Pass `std::shared_ptr<EnvironmentMap>` instances to `renderer->SetEnvironmentMap(envMap)` or `renderer->SetEnvironmentTransition(envA, envB, blend)` on the main thread after `Renderer::Init` (e.g., inside `Application::OnCreate()`). Callers switching back and forth between environments (such as day/night or indoor/outdoor zones) should retain their `std::shared_ptr<EnvironmentMap>` handles while the graphics context is active so transitions reuse pre-convolved GPU cubemaps without stalls, and reset app-held handles in `Application::OnDestroy()`.
 
 ---
 
@@ -898,7 +950,7 @@ Aion::Application
 
 ## 12. Practical, Compilable C++20 Examples
 
-All examples below use verified Aion SDK 2.0.0 headers, types, and method signatures and compile cleanly under `-std=c++20`.
+All examples below use verified Aion SDK 2.0.1 headers, types, and method signatures and compile cleanly under `-std=c++20`.
 
 ### 12.1 Engine Initialization, Backend Selection, Main Loop & Shutdown
 
@@ -1566,6 +1618,115 @@ inline void SetupStreamingCookedAssetsAndAudioExample(
 }
 ```
 
+### 12.10 `Renderer2D` HUD Overlays, Environment Transitions & Persistent Save Storage
+
+```cpp
+#include <Aion/Core/Application.h>
+#include <Aion/Core/FileSystem.h>
+#include <Aion/Core/Time.h>
+#include <Aion/Math/Math.h>
+#include <Aion/Math/Vector2.h>
+#include <Aion/Math/Vector4.h>
+#include <Aion/Renderer/EnvironmentMap.h>
+#include <Aion/Renderer/PostProcessConfig.h>
+#include <Aion/Renderer/Renderer.h>
+#include <Aion/Renderer/Renderer2D.h>
+#include <Aion/Renderer/TextureLibrary.h>
+
+#include <memory>
+#include <string>
+
+class OverlayTransitionAndSaveApp : public Aion::Application
+{
+public:
+    using Aion::Application::Application;
+
+    void OnCreate() override
+    {
+        // 1. Configure per-application persistent save directory & load saved progress
+        const std::string saveDir = Aion::FileSystem::GetSaveDirectory("MyAionGame");
+        Aion::FileSystem::SetSaveDirectory(saveDir);
+        if (Aion::FileSystem::Exists("save://progress.txt"))
+        {
+            m_LastCheckpoint = Aion::FileSystem::ReadFileToString("save://progress.txt");
+        }
+
+        // 2. Precompute two EnvironmentMaps for zero-stall runtime transitions
+        m_DayEnv = Aion::EnvironmentMap::CreateProcedural();
+        m_DuskEnv = Aion::EnvironmentMap::CreateProcedural();
+        GetRenderer()->SetEnvironmentTransition(m_DayEnv, m_DuskEnv, 0.0f);
+        GetRenderer()->ApplyPostProcessPreset(Aion::PostProcessQuality::Medium);
+    }
+
+    void OnUpdate() override
+    {
+        // Smoothly oscillate skybox + diffuse/specular IBL blend in [0.0, 1.0]
+        const float blend = 0.5f + 0.5f * Aion::Math::Sin(Aion::Time::GetTime() * 0.5f);
+        GetRenderer()->SetEnvironmentTransition(m_DayEnv, m_DuskEnv, blend);
+
+        if (Aion::Time::GetFrameCount() == 120)
+        {
+            Aion::FileSystem::WriteFileFromString("save://progress.txt", "checkpoint=1");
+            Aion::FileSystem::FlushPersistentStorage();
+            Close();
+        }
+    }
+
+    void OnOverlayRender() override
+    {
+        // Renders after HDR exposure, Bloom, SSAO, and ACES tone mapping on Vulkan, OpenGL, & WebGL2
+        const float blend = GetRenderer()->GetEnvironmentBlend();
+        Aion::Renderer2D::DrawQuad(
+            Aion::Vector2(24.0f, 24.0f),
+            Aion::Vector2(280.0f, 76.0f),
+            Aion::Vector4(0.08f, 0.10f, 0.16f, 0.85f),
+            0);
+        Aion::Renderer2D::DrawRectOutline(
+            Aion::Vector2(24.0f, 24.0f),
+            Aion::Vector2(280.0f, 76.0f),
+            Aion::Vector4(0.25f, 0.78f, 0.96f, 1.0f),
+            2.0f,
+            1);
+
+        // Progress bar + sprite UV sub-rect + scissor-clipped accent line
+        Aion::Renderer2D::DrawQuad(
+            Aion::Vector2(40.0f, 44.0f),
+            Aion::Vector2(200.0f * blend, 18.0f),
+            Aion::Vector4(0.20f, 0.86f, 0.48f, 1.0f),
+            1);
+        Aion::Renderer2D::DrawRotatedQuad(
+            Aion::Vector2(262.0f, 41.0f),
+            Aion::Vector2(24.0f, 24.0f),
+            blend * Aion::Math::TwoPi(),
+            Aion::TextureLibrary::GetWhiteTexture(),
+            Aion::Vector4(0.98f, 0.82f, 0.24f, 1.0f),
+            Aion::Vector4(0.0f, 0.0f, 1.0f, 1.0f),
+            2);
+
+        Aion::Renderer2D::PushScissor(24, 24, 280, 76);
+        Aion::Renderer2D::DrawLine(
+            Aion::Vector2(40.0f, 78.0f),
+            Aion::Vector2(288.0f, 78.0f),
+            Aion::Vector4(0.40f, 0.75f, 1.0f, 0.90f),
+            2.0f,
+            2);
+        Aion::Renderer2D::PopScissor();
+    }
+
+    void OnDestroy() override
+    {
+        // Release app-held GPU EnvironmentMaps while the graphics device is still active
+        m_DayEnv.reset();
+        m_DuskEnv.reset();
+    }
+
+private:
+    std::shared_ptr<Aion::EnvironmentMap> m_DayEnv;
+    std::shared_ptr<Aion::EnvironmentMap> m_DuskEnv;
+    std::string m_LastCheckpoint;
+};
+```
+
 ---
 
 ## 13. Ownership, Concurrency & Resource Lifetime Guidelines
@@ -1580,6 +1741,7 @@ inline void SetupStreamingCookedAssetsAndAudioExample(
 | `Component` on `Object3D` | `std::unique_ptr<Component>` | Exclusively owned by its `Object3D`. `AddComponent<T>` and `GetComponent<T>` return **non-owning `T*`** valid for the lifetime of the owner `Object3D`. |
 | `Camera` inside `CameraComponent` | `std::unique_ptr<Camera>` | Exclusively owned by `CameraComponent` (`GetCamera()` returns non-owning `Camera*`; swap projections via `SetCamera(...)`). If multiple root `Object3D`s with `CameraComponent`s are added to `Scene`, remove secondary camera roots via `Scene::RemoveRoot(...)` in `Application::OnDestroy()` before `Scene` teardown. |
 | `Mesh` from `MeshFactory::Create*` | Caller-owned `Mesh*` | Wrap immediately in `std::shared_ptr<Aion::Mesh>(Aion::MeshFactory::CreateCube())` so `MeshRenderer` / `InstancedMeshComponent` manage its lifetime safely. |
+| `EnvironmentMap` (`Create*`) | `std::shared_ptr<EnvironmentMap>` | Shared between application code and `Renderer` (`SetEnvironmentMap` / `SetEnvironmentTransition`). Keep `std::shared_ptr` handles alive across zone transitions to avoid reconvolving GPU cubemaps, and reset app-held handles in `OnDestroy()`. |
 | `Texture`, `Shader`, `Model`, `AudioClip` (`AssetManager`) | `std::shared_ptr<T>` | Cached internally by `AssetManager` (and `AudioSystem` / `TextureLibrary`). Call `AssetManager::UnloadUnused()` to release assets with `use_count() == 1`, or `Unload*` / `Clear()` to drop cache references. |
 
 ### Concurrency & Main-Thread / Render-Thread Rules
@@ -1612,6 +1774,9 @@ inline void SetupStreamingCookedAssetsAndAudioExample(
 | **Bindless Textures** | Optional (`GL_ARB_bindless_texture` compile-probed) | Conventional cached texture units | Global `Set 1` Descriptor Indexing (fallback to cached per-material `VkDescriptorSet`) | Conventional cached texture units |
 | **Cascaded & Point Shadows** | Supported (`Texture2DArray` + `TextureCube`) | Supported (`Texture2DArray` + `TextureCube`) | Supported (`VkImageViewType` 2DArray + Cube) | Supported (`sampler2DArrayShadow` + `samplerCube`) |
 | **HDR Post-Processing** | Opt-in (`RGBA16F` -> `RGBA8` fallback) | Opt-in (`RGBA16F` -> `RGBA8` fallback) | Opt-in (`RGBA16F` + `DontCare` / folded transitions / optional `VK_KHR_dynamic_rendering`) | Opt-in (`EXT_color_buffer_float` probed; automatic `RGBA8` fallback) |
+| **2D Overlay Pass (`Renderer2D`)** | Supported (post-tone-mapping RHI pass) | Supported (post-tone-mapping RHI pass) | Supported (post-tone-mapping swapchain RHI pass) | Supported (post-tone-mapping WebGL 2.0 RHI pass) |
+| **Dual-Environment Transitions** | Full dual-cubemap Skybox + IBL (`Units 6..7` & `16..17`) | Full dual-cubemap Skybox + IBL (`Units 6..7` & `16..17`) | Full dual-cubemap Skybox + IBL (`Set 0, Bindings 2..3` & `14..15`) | Full dual Skybox + IBL on `>= 18` sampler GPUs; auto `AION_SINGLE_IBL_ONLY` fallback on strict 16-sampler GPUs |
+| **Persistent Save Storage (`save://`)** | OS user data dir (`%APPDATA%` / `$XDG_DATA_HOME`) | OS user data dir (`%APPDATA%` / `$XDG_DATA_HOME`) | OS user data dir (`%APPDATA%` / `$XDG_DATA_HOME`) | Emscripten `IDBFS` `/save` (pre-`main()` hydration + `<= 512 KB` `localStorage` mirror) |
 | **KTX2 / BasisU Compression** | `BC1`–`BC7` / `ETC2` / `ASTC` (`RGBA8` fallback) | `BC1`–`BC7` (`RGBA8` fallback) | `BC1`–`BC7` / `ETC2` / `ASTC` (`RGBA8` fallback) | Browser `WEBGL_compressed_texture_*` (`ETC2` / `BC` / `ASTC` / `RGBA8` fallback) |
 | **Wireframe (`SetWireframe`)** | Supported (`glPolygonMode`) | Supported (`glPolygonMode`) | Supported (`fillModeNonSolid`) | **Not supported** (`DebugRenderer` 3D lines work) |
 
@@ -1624,10 +1789,11 @@ inline void SetupStreamingCookedAssetsAndAudioExample(
 ## 15. Related Documentation
 
 - **[SDK Overview (`README.md`)](../README.md)** — Quick-start summary, supported platforms, and release overview.
+- **[Release Notes 2.0.1 (`RELEASE_NOTES_2.0.1.md`)](../RELEASE_NOTES_2.0.1.md)** — 2.0.1 patch release highlights covering `FileSystem` persistent storage, `Renderer2D`, dual-cubemap environment transitions, and WebGL 2.0 / MSVC fixes.
 - **[Release Notes 2.0.0 (`RELEASE_NOTES_2.0.0.md`)](../RELEASE_NOTES_2.0.0.md)** — Detailed 2.0.0 architecture, Vulkan parity metrics, and verified optimization benchmarks.
-- **[Migration Guide (`docs/MIGRATION_2.0.0.md`)](MIGRATION_2.0.0.md)** — Step-by-step checklist for upgrading `1.2.0` projects to `2.0.0`.
+- **[Migration Guide (`docs/MIGRATION_2.0.0.md`)](MIGRATION_2.0.0.md)** — Step-by-step checklist for upgrading `1.2.0` projects to `2.0.x`.
 - **[Installation Guide (`docs/installation.md`)](installation.md)** — Platform prerequisites, unified `AionSDK/` directory layout, and `aion-cooker` setup.
 - **[CMake Integration Guide (`docs/cmake-integration.md`)](cmake-integration.md)** — `Aion::AionEngine` targets, Vulkan dependencies, runtime shader copying, and WebAssembly builds.
-- **[Getting Started Guide (`docs/getting-started.md`)](getting-started.md)** — Walkthrough for creating and running your first Aion 2.0.0 application.
+- **[Getting Started Guide (`docs/getting-started.md`)](getting-started.md)** — Walkthrough for creating and running your first Aion 2.0.1 application.
 - **[Troubleshooting Guide (`docs/troubleshooting.md`)](troubleshooting.md)** — Solutions for CMake discovery, `AION_FORCE_GL33=1`, Vulkan setup, streaming budgets, and WebGL 2.0 hosting.
 - **[Basic Application Example (`examples/basic-application/`)](../examples/basic-application/)** — Minimal standalone CMake consumer project.

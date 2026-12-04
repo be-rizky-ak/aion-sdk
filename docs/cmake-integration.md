@@ -1,6 +1,6 @@
 # Integrating Aion SDK with CMake
 
-This guide explains how to integrate **Aion SDK 2.0.0** into an external C++20 project using modern CMake across native desktop (**Windows** and **Linux**, OpenGL 4.3/3.3 Core and optional Vulkan 1.1/1.3) and **WebAssembly (WebGL 2.0)** targets.
+This guide explains how to integrate **Aion SDK 2.0.1** into an external C++20 project using modern CMake across native desktop (**Windows** and **Linux**, OpenGL 4.3/3.3 Core and optional Vulkan 1.1/1.3) and **WebAssembly (WebGL 2.0)** targets.
 
 ---
 
@@ -24,7 +24,7 @@ Required **only** when compiling for web browsers:
 
 ## 2. Project `CMakeLists.txt` Setup
 
-The Aion SDK exports a standard CMake package named `AionEngine` (also aliased as `AionSDK`). Because `AionEngineConfigVersion.cmake` enforces **`SameMajorVersion`** compatibility, version-pinned projects should request `2.0.0` (or omit the version to accept any installed version):
+The Aion SDK exports a standard CMake package named `AionEngine` (also aliased as `AionSDK`). Because `AionEngineConfigVersion.cmake` enforces **`SameMajorVersion`** compatibility, version-pinned projects can request `2.0.1` (or `2.0.0`, or omit the version constraint):
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
@@ -34,8 +34,8 @@ project(MyAionGame CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Find AionEngine 2.0.0 (or use `find_package(AionEngine CONFIG REQUIRED)` if unpinned)
-find_package(AionEngine 2.0.0 CONFIG REQUIRED)
+# Find AionEngine 2.0.1 (or use `find_package(AionEngine CONFIG REQUIRED)` if unpinned)
+find_package(AionEngine 2.0.1 CONFIG REQUIRED)
 
 # Define application executable
 add_executable(MyAionGame
@@ -47,20 +47,20 @@ target_link_libraries(MyAionGame PRIVATE Aion::AionEngine)
 
 # Platform-specific asset and shader packaging
 if(EMSCRIPTEN)
-    # Configure Web executable with HTML5 shell, VFS preloaded assets, and initial heap
+    # Configure Web executable with HTML5 shell, IDBFS /save persistence, VFS preloaded assets, and initial heap
     aion_configure_web_executable(MyAionGame
         ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         INITIAL_MEMORY 128MB
     )
 elseif(DEFINED AION_COMMON_DIR AND EXISTS "${AION_COMMON_DIR}/shaders")
-    # Native desktop: copy all 20 runtime shaders from Common/shaders/ to output assets/shaders/
+    # Native desktop: copy all 22 runtime shaders from Common/shaders/ to output assets/shaders/
     add_custom_command(
         TARGET MyAionGame POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MyAionGame>/assets/shaders"
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${AION_COMMON_DIR}/shaders"
             "$<TARGET_FILE_DIR:MyAionGame>/assets/shaders"
-        COMMENT "Copying Aion 2.0.0 runtime shaders to output assets directory..."
+        COMMENT "Copying Aion 2.0.1 runtime shaders to output assets directory..."
     )
 endif()
 ```
@@ -159,7 +159,7 @@ AionSDK/
 
 | Target | Target Type | Supported Platforms | Description |
 |---|---|---|---|
-| `Aion::AionEngine` | `STATIC IMPORTED` | Windows, Linux, Web | Primary engine static library. Automatically links `Threads`, `OpenGL::GL`, `Aion::glad`, `Aion::glfw`, and (when built with `AION_ENABLE_VULKAN=ON`) `Vulkan::Vulkan`. |
+| `Aion::AionEngine` | `STATIC IMPORTED` | Windows, Linux, Web | Primary engine static library. Automatically links `Threads`, `OpenGL::GL`, `Aion::glad`, `Aion::glfw`, `(when built with AION_ENABLE_VULKAN=ON)` `Vulkan::Vulkan`, and `(on Emscripten)` `-lidbfs.js` + `--pre-js aion_idbfs_pre.js`. |
 | `Aion::glad` | `STATIC IMPORTED` | Windows, Linux | Vendored GLAD OpenGL loader (not needed on Web). |
 | `Aion::glfw` | `STATIC IMPORTED` | Windows, Linux | GLFW 3 windowing and input library (Emscripten `-sUSE_GLFW=3` used on Web). |
 
@@ -210,7 +210,7 @@ aion_configure_web_executable(TARGET_NAME
 ```
 
 Configured Emscripten link flags:
-- `-sUSE_GLFW=3`, `-sMIN_WEBGL_VERSION=2`, `-sMAX_WEBGL_VERSION=2`, `-sFULL_ES3=1`, `-sALLOW_MEMORY_GROWTH=1`, and `-sINITIAL_MEMORY=<size>` (default `128MB`), plus `"SHELL:--preload-file ..."` for deterministic asset bundling.
+- `-sUSE_GLFW=3`, `-sMIN_WEBGL_VERSION=2`, `-sMAX_WEBGL_VERSION=2`, `-sFULL_ES3=1`, `-lidbfs.js`, `-sALLOW_MEMORY_GROWTH=1`, `-sMINIFY_HTML=0`, `-sINITIAL_MEMORY=<size>` (default `128MB`), `"SHELL:--pre-js .../aion_idbfs_pre.js"` (mounts Emscripten `IDBFS` at `/save` and hydrates IndexedDB + `localStorage` persistent save data prior to `main()`), and `"SHELL:--preload-file ..."` for deterministic read-only asset bundling.
 
 ---
 
@@ -219,8 +219,9 @@ Configured Emscripten link flags:
 All public engine headers live under `Aion/` and are **completely free of raw OpenGL, GLES, GLFW, or Vulkan header includes**:
 
 ```cpp
-// Core & RHI Backend Selection
+// Core, Persistent FileSystem & RHI Backend Selection
 #include "Aion/Core/Application.h"
+#include "Aion/Core/FileSystem.h"
 #include "Aion/Core/Window.h"
 #include "Aion/Core/TaskSystem.h"
 #include "Aion/Renderer/RHI/RHIDefinitions.h"
@@ -232,8 +233,10 @@ All public engine headers live under `Aion/` and are **completely free of raw Op
 #include "Aion/Scene/InstancedMesh.h"
 #include "Aion/Scene/PerspectiveCamera.h"
 
-// Renderer, Shadows, PostFX, Clustered Lighting & Capabilities
+// Renderer, 2D Overlays, Shadows, PostFX, Clustered Lighting & Capabilities
 #include "Aion/Renderer/Renderer.h"
+#include "Aion/Renderer/Renderer2D.h"
+#include "Aion/Renderer/EnvironmentMap.h"
 #include "Aion/Renderer/Material.h"
 #include "Aion/Renderer/GpuCapabilities.h"
 #include "Aion/Renderer/BackendOptimizationConfig.h"
@@ -255,7 +258,7 @@ All public engine headers live under `Aion/` and are **completely free of raw Op
 
 ## 8. Runtime Shader Suite (`Common/shaders/`)
 
-`Common/shaders/` contains 20 runtime GLSL shader files (`standard.{vert,frag}`, `shadow.{vert,frag}`, `point_shadow.{vert,frag}`, `postfx_fullscreen.vert`, `ssao_geometry.{vert,frag}`, `ssao.frag`, `ssao_blur.frag`, `bloom_downsample.frag`, `bloom_upsample.frag`, `tonemap.frag`, `cluster_light_cull.comp`, `hzb_downsample.{comp,frag}`, `instance_cull.comp`, `visibility_cluster_cull.comp`, `visibility_object_cull.comp`).
+`Common/shaders/` contains 22 runtime GLSL shader files (`standard.{vert,frag}`, `shadow.{vert,frag}`, `point_shadow.{vert,frag}`, `postfx_fullscreen.vert`, `ssao_geometry.{vert,frag}`, `ssao.frag`, `ssao_blur.frag`, `bloom_downsample.frag`, `bloom_upsample.frag`, `tonemap.frag`, `overlay2d.{vert,frag}`, `cluster_light_cull.comp`, `hzb_downsample.{comp,frag}`, `instance_cull.comp`, `visibility_cluster_cull.comp`, `visibility_object_cull.comp`).
 - On WebGL 2.0, vertex/fragment shaders automatically adapt to `#version 300 es`.
 - On Vulkan, pre-compiled SPIR-V bytecode embedded in `AionEngine` is used automatically.
-- On OpenGL / WebGL 2.0, if `assets/shaders/` is absent at runtime, `ShaderLibrary` falls back seamlessly to embedded C++ shaders in `BuiltinShaders.h`.
+- On OpenGL / WebGL 2.0, if `assets/shaders/` is absent at runtime, `ShaderLibrary` and `Renderer2D` fall back seamlessly to embedded C++ shaders in `BuiltinShaders.h` / `BuiltinShaders.cpp`.

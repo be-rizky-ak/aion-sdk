@@ -1,12 +1,12 @@
 # Aion SDK Basic Application Example
 
-This directory contains a minimal standalone reference application demonstrating how to consume the public **Aion SDK 2.0.0** from an external CMake project.
+This directory contains a minimal standalone reference application demonstrating how to consume the public **Aion SDK 2.0.1** from an external CMake project.
 
 ---
 
 ## 1. Prerequisites
 
-- Extracted unified **Aion SDK 2.0.0** distribution directory (`AionSDK/`).
+- Extracted unified **Aion SDK 2.0.1** distribution directory (`AionSDK/`).
 - **Operating Systems & Compilers:**
   - **Linux:** 64-bit Linux (Ubuntu 20.04+, Debian 11+, Fedora 36+, Arch Linux) with GCC 10+ or Clang 10+ (`-std=c++20`).
   - **Windows:** 64-bit Windows 10/11 with MSVC from Visual Studio 2019/2022 (`/std:c++20`).
@@ -46,7 +46,7 @@ cmake --build build --config Debug
 .\build\Release\basic-application.exe
 ```
 
-For example, if you extracted `AionSDK-2.0.0-windows-x86_64.zip` to `C:\AionSDK\AionSDK`:
+For example, if you extracted `AionSDK-2.0.1-windows-x86_64.zip` to `C:\AionSDK\AionSDK`:
 ```cmd
 cmake -S . -B build -DCMAKE_PREFIX_PATH=C:/AionSDK/AionSDK
 cmake --build build --config Release
